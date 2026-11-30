@@ -19,8 +19,10 @@ export function RemoteDevicesPanel({ call, snapshot }: { call: Call; snapshot: C
 
   return (
     <>
-      <h3>Remote cameras</h3>
-      <PairingButton call={call} pairing={connection.deviceToken} />
+      <h4>Phones and other cameras</h4>
+      {connection.devices.length === 0 && (
+        <p className="hint">Use Add phone to send a phone or tablet&rsquo;s camera to the call.</p>
+      )}
       <ul className="remote-devices">
         {mine.map((device) => (
           <DeviceRow
@@ -43,29 +45,26 @@ export function RemoteDevicesPanel({ call, snapshot }: { call: Call; snapshot: C
   )
 }
 
-function PairingButton({ call, pairing }: { call: Call; pairing: { token: string; expiresAt: number } | null }) {
+/** The pairing code, while one is out: a QR code for the phone's camera app
+ *  and the link it encodes. */
+export function PairingDialog({ call, pairing }: { call: Call; pairing: { token: string; expiresAt: number } | null }) {
   const url = pairing ? `${location.origin}/device/${pairing.token}` : null
   const qr = useMemo(() => (url ? renderSVG(url) : null), [url])
+  if (!url || !qr) return null
   return (
-    <>
-      <button onClick={call.requestDevicePairing}>Add remote camera</button>
-      {url && qr && (
-        <div className="qr-overlay" onClick={call.clearDeviceToken}>
-          <div className="qr-card" onClick={(e) => e.stopPropagation()}>
-            <h3>Scan to attach a camera</h3>
-            {/* uqr output is self-generated SVG markup, not remote content. */}
-            <div className="qr-svg" dangerouslySetInnerHTML={{ __html: qr }} />
-            <p className="hint">
-              Point the device&rsquo;s camera app at the code, or open
-              <br />
-              <code>{url}</code>
-            </p>
-            <p className="hint">The code works once and expires in 5 minutes.</p>
-            <button onClick={call.clearDeviceToken}>Done</button>
-          </div>
-        </div>
-      )}
-    </>
+    <div className="qr-overlay" onClick={call.clearDeviceToken}>
+      <div className="qr-card" role="dialog" aria-label="Add a phone" onClick={(e) => e.stopPropagation()}>
+        <h3>Add a phone</h3>
+        <p className="hint">Scan with the phone&rsquo;s camera. Its camera and microphone join the call as yours.</p>
+        {/* uqr output is self-generated SVG markup, not remote content. */}
+        <div className="qr-svg" dangerouslySetInnerHTML={{ __html: qr }} />
+        <p className="hint">
+          Or open <code>{url}</code>
+        </p>
+        <p className="hint">The code works once and expires in 5 minutes.</p>
+        <button onClick={call.clearDeviceToken}>Done</button>
+      </div>
+    </div>
   )
 }
 
@@ -90,7 +89,7 @@ function DeviceRow({
         {!device.online && <span className="hint"> (offline)</span>}
         {device.online && rtt !== null && <span className="hint"> {Math.round(rtt)} ms</span>}
         <button className="ghost" title="Unpair this device" onClick={() => call.revokeDevice(device.id)}>
-          revoke
+          Unpair
         </button>
       </div>
       {device.online && settings && status && (

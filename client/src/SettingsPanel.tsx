@@ -53,7 +53,7 @@ function LagPanel({ peer, media, measureLag }: { peer: Peer; media: MediaSnapsho
           onClick={() => measureLag(peer.id)}
           title="Send a tone through the media path and time the echo"
         >
-          {media.measuring === peer.id ? 'measuring…' : 'measure'}
+          {media.measuring === peer.id ? 'Measuring…' : 'Measure'}
         </button>
       </div>
       <dl className="lag-stats">
@@ -81,19 +81,7 @@ function LagPanel({ peer, media, measureLag }: { peer: Peer; media: MediaSnapsho
  * affects. Mute and leave stay outside — they are the controls needed
  * mid-sentence.
  */
-export function SettingsPanel({
-  call,
-  snapshot,
-  plateOpacity,
-  onPlateOpacity,
-  onClose,
-}: {
-  call: Call
-  snapshot: CallSnapshot
-  plateOpacity: number
-  onPlateOpacity: (value: number) => void
-  onClose: () => void
-}) {
+export function SettingsPanel({ call, snapshot, onClose }: { call: Call; snapshot: CallSnapshot; onClose: () => void }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose()
@@ -116,7 +104,7 @@ export function SettingsPanel({
         <header className="settings-panel-head">
           <h2>Settings</h2>
           <button className="ghost" onClick={onClose}>
-            close
+            Close
           </button>
         </header>
 
@@ -180,24 +168,16 @@ export function SettingsPanel({
                 })}
               </ul>
             )}
-            <label className="device-slider">
-              Window background ({Math.round(plateOpacity * 100)}%)
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={Math.round(plateOpacity * 100)}
-                onChange={(e) => onPlateOpacity(Number(e.target.value) / 100)}
-              />
-            </label>
           </section>
 
           <section className="settings-group">
             <RemoteDevicesPanel call={call} snapshot={snapshot} />
           </section>
 
-          <section className="settings-group">
-            <h4>Diagnostics</h4>
+          {/* For finding out why a call sounds late; closed by default because
+              nobody needs it to talk. */}
+          <details className="settings-group diagnostics">
+            <summary>Diagnostics</summary>
             <div className="loop-test">
               <button
                 className="ghost"
@@ -205,7 +185,7 @@ export function SettingsPanel({
                 onClick={call.testLoopback}
                 title="Beep the speakers and time until the microphone hears it"
               >
-                {media.loopTesting ? 'listening…' : 'test audio loop'}
+                {media.loopTesting ? 'Listening…' : 'Test audio loop'}
               </button>
               {media.loopResult && (
                 <span className={media.loopResult.ms === null ? 'error' : ''}>
@@ -220,7 +200,7 @@ export function SettingsPanel({
             ) : (
               others.map((p) => <LagPanel key={p.id} peer={p} media={media} measureLag={call.measureLag} />)
             )}
-          </section>
+          </details>
         </div>
       </aside>
     </div>

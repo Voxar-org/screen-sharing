@@ -1,0 +1,124 @@
+import type { MediaSnapshot } from '@screen-sharing/lib'
+import type { Peer, RemoteDevice } from '@screen-sharing/protocol'
+import { colorFor, displayName, feedOwner } from './feedViews.js'
+
+/** One tile on the call stage: a camera feed, or a person who has none. */
+export interface StageTile {
+  /** Stable across renders and reloads: `<peer>/<feed>`, or `<peer>/person`. */
+  key: string
+  title: string
+  color: string
+  /** Who speaks for this tile: the person, or the device under its own id. */
+  speakingId: string
+  /** Whose media this is, for view-size reports and health; null for us. */
+  peerId: string | null
+  /** The sender's feed id; null for a person tile. */
+  feedId: string | null
+  /** The video, or null for a person tile (drawn as their initial). */
+  stream: MediaStream | null
+  self: boolean
+}
+
+/**
+ * Everyone on stage, in a stable order: us first, then the room as the server
+ * lists it, each person followed by their paired devices. A person's cameras
+ * stand in for them; a person without one still gets a tile, because a call
+ * where you cannot see who is there is not one. Feeds from someone who already
+ * left are skipped — they are on their way out.
+ */
+export function stageTiles(
+  selfId: string | null,
+  peers: readonly Peer[],
+  devices: readonly RemoteDevice[],
+  media: MediaSnapshot,
+): StageTile[] {
+  const ordered = [
+    ...peers.filter((peer) => peer.id === selfId),
+    ...peers.filter((peer) => peer.id !== selfId),
+  ]
+  const tiles: StageTile[] = []
+  const placedDevices = new Set<string>()
+  const remoteOf = (peerId: string) => media.remoteFeeds.filter((feed) => feed.peerId === peerId)
+  const deviceTiles = (ownerId: string | null) => {
+    for (const device of devices) {
+      if (ownerId !== null ? device.ownerId !== ownerId : placedDevices.has(device.id)) continue
+      placedDevices.add(device.id)
+      const owner = feedOwner(device.id, peers, devices)
+      if (!owner) continue
+      for (const feed of remoteOf(device.id)) {
+        tiles.push({
+          key: `${device.id}/${feed.feedId}`,
+          title: owner.title,
+          color: owner.color,
+          speakingId: device.id,
+          peerId: device.id,
+          feedId: feed.feedId,
+          stream: feed.stream,
+          self: false,
+        })
+      }
+    }
+  }
+
+  for (const peer of ordered) {
+    const self = peer.id === selfId
+    const title = displayName(peer)
+    const color = colorFor(peer.id)
+    const feeds = self
+      ? media.localFeeds.map((feed) => ({ feedId: feed.feedId, stream: feed.stream }))
+      : remoteOf(peer.id)
+    if (feeds.length === 0) {
+      tiles.push({
+        key: `${peer.id}/person`,
+        title,
+        color,
+        speakingId: peer.id,
+        peerId: self ? null : peer.id,
+        feedId: null,
+        stream: null,
+        self,
+      })
+    }
+    for (const feed of feeds) {
+      tiles.push({
+        key: `${peer.id}/${feed.feedId}`,
+        title,
+        color,
+        speakingId: peer.id,
+        peerId: self ? null : peer.id,
+        feedId: feed.feedId,
+        stream: feed.stream,
+        self,
+      })
+    }
+    deviceTiles(peer.id)
+  }
+  // Devices whose owner is no longer here.
+  deviceTiles(null)
+  return tiles
+}
+
+export const TILE_ASPECT = 16 / 9
+
+/**
+ * The column count that makes `count` equal 16:9 tiles biggest inside
+ * `width` × `height`, with `gap` between them, and the tile size it gives.
+ */
+export function fitGrid(
+  count: number,
+  width: number,
+  height: number,
+  gap: number,
+  aspect = TILE_ASPECT,
+): { cols: number; width: number; height: number } {
+  if (count === 0) return { cols: 0, width: 0, height: 0 }
+  let best = { cols: 1, width: 0, height: 0 }
+  for (let cols = 1; cols <= count; cols++) {
+    const rows = Math.ceil(count / cols)
+    const maxW = (width - gap * (cols - 1)) / cols
+    const maxH = (height - gap * (rows - 1)) / rows
+    const tileW = Math.max(0, Math.min(maxW, maxH * aspect))
+    if (tileW > best.width) best = { cols, width: tileW, height: tileW / aspect }
+  }
+  return best
+}

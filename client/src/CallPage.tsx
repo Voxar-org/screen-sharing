@@ -1,10 +1,40 @@
 import { useCallback, useMemo, useState } from 'react'
 import { useCall } from '@screen-sharing/lib/react'
-import { colorFor, displayName } from './feedViews.js'
+import { Icon, type IconName } from './Icon.js'
+import { PairingDialog } from './RemoteDevicesPanel.js'
 import { SettingsPanel } from './SettingsPanel.js'
-import { TileSettings } from './tileSettings.js'
+import { Stage } from './Stage.js'
 import { signalUrl } from './tokenSource.js'
-import { VideoTiles } from './VideoTiles.js'
+
+/** One round control: an icon with its word beneath. `off` is the state a
+ *  person would want to notice — muted, camera off. */
+function Control({
+  icon,
+  label,
+  onClick,
+  off = false,
+  danger = false,
+  disabled = false,
+}: {
+  icon: IconName
+  label: string
+  onClick: () => void
+  off?: boolean
+  danger?: boolean
+  disabled?: boolean
+}) {
+  return (
+    <button
+      className={['control', off ? 'off' : '', danger ? 'danger' : ''].filter(Boolean).join(' ')}
+      onClick={onClick}
+      disabled={disabled}
+      aria-pressed={off || undefined}
+    >
+      <Icon name={icon} />
+      <span>{label}</span>
+    </button>
+  )
+}
 
 /**
  * One call. `room` only when the token leaves the room open and the person
@@ -28,8 +58,6 @@ export function CallPage({
   const { connection, media } = snapshot
   const roomName = connection.room ?? room ?? ''
 
-  const tileSettings = useMemo(() => new TileSettings(localStorage), [])
-  const [plateOpacity, setPlateOpacity] = useState(() => tileSettings.plateOpacity)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const closeSettings = useCallback(() => setSettingsOpen(false), [])
   const reportViewSize = useCallback(
@@ -53,73 +81,62 @@ export function CallPage({
     call?.leave()
     onExit(connection.room)
   }
+  const cameraOn = media.localFeeds.length > 0
+  const toggleCamera = () => {
+    if (cameraOn) for (const feed of media.localFeeds) call?.disableCamera(feed.deviceId)
+    // '' asks for any camera: the list is empty until the first permission.
+    else call?.enableCamera(media.cameras[0]?.deviceId ?? '')
+  }
+  const people = connection.peers.length
 
   return (
     <div className="call-layout">
       <header className="topbar">
         <strong className="room-name">{roomName}</strong>
-        <ul className="members" aria-label="In this room">
-          {connection.peers.map((peer) => (
-            <li key={peer.id} className={media.speaking.has(peer.id) ? 'speaking' : ''}>
-              <span className="dot" style={{ background: colorFor(peer.id) }} />
-              {displayName(peer)}
-              {peer.id === connection.selfId && <span className="hint"> (you)</span>}
-            </li>
-          ))}
-        </ul>
-        <div className="topbar-right">
-          {media.status === 'error' && (
-            <span className="error" title="Open settings for details">
-              {media.mediaError === 'insecure-origin' ? 'insecure origin' : 'mic unavailable'}
-            </span>
-          )}
-          <button
-            className={`mute-toggle ${media.muted ? 'muted' : ''}`}
-            disabled={media.status !== 'on'}
-            onClick={call?.toggleMute}
-            title={media.muted ? 'Unmute your microphone' : 'Mute your microphone'}
-          >
-            {media.muted ? 'Unmute' : 'Mute'}
-          </button>
-          <button className="ghost" onClick={() => setSettingsOpen(true)}>
-            Settings
-          </button>
-          <button className="ghost" onClick={leave}>
-            Leave
-          </button>
-        </div>
-      </header>
-      {connection.status !== 'joined' && (
-        <div className="reconnect-banner" role="status">
-          {connection.status === 'connecting' ? 'Connecting…' : 'Connection lost — reconnecting…'}
-        </div>
-      )}
-      <main className="stage">
-        {media.localFeeds.length === 0 && media.remoteFeeds.length === 0 && (
-          <p className="hint stage-hint">No cameras on yet. Turn yours on in Settings → Video.</p>
+        <span className="hint">
+          {people} {people === 1 ? 'person' : 'people'}
+        </span>
+        {connection.status !== 'joined' && (
+          <span className="status-chip" role="status">
+            {connection.status === 'connecting' ? 'Connecting…' : 'Reconnecting…'}
+          </span>
         )}
-        <VideoTiles
-          layoutKey={roomName}
+        {media.status === 'error' && (
+          <span className="status-chip error" role="status">
+            {media.mediaError === 'insecure-origin' ? 'Camera and mic need https' : 'Microphone unavailable'}
+          </span>
+        )}
+      </header>
+      <main className="stage-area">
+        <Stage
           selfId={connection.selfId}
           peers={connection.peers}
           devices={connection.devices}
           media={media}
           reportViewSize={reportViewSize}
-          plateOpacity={plateOpacity}
         />
       </main>
-      {settingsOpen && call && (
-        <SettingsPanel
-          call={call}
-          snapshot={snapshot}
-          plateOpacity={plateOpacity}
-          onPlateOpacity={(value) => {
-            tileSettings.plateOpacity = value
-            setPlateOpacity(value)
-          }}
-          onClose={closeSettings}
+      <footer className="controls">
+        <Control
+          icon={media.muted ? 'micOff' : 'mic'}
+          label={media.muted ? 'Unmute' : 'Mute'}
+          off={media.muted}
+          disabled={media.status !== 'on'}
+          onClick={() => call?.toggleMute()}
         />
-      )}
+        <Control
+          icon={cameraOn ? 'camera' : 'cameraOff'}
+          label={cameraOn ? 'Stop video' : 'Start video'}
+          off={!cameraOn}
+          disabled={media.status !== 'on'}
+          onClick={toggleCamera}
+        />
+        <Control icon="phone" label="Add phone" onClick={() => call?.requestDevicePairing()} disabled={!call} />
+        <Control icon="settings" label="Settings" onClick={() => setSettingsOpen(true)} disabled={!call} />
+        <Control icon="leave" label="Leave" danger onClick={leave} />
+      </footer>
+      {call && <PairingDialog call={call} pairing={connection.deviceToken} />}
+      {settingsOpen && call && <SettingsPanel call={call} snapshot={snapshot} onClose={closeSettings} />}
     </div>
   )
 }

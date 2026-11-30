@@ -10,7 +10,7 @@ that taught.
 | `protocol/` | The wire between server and clients: messages, error codes, wire versioning. |
 | `server/` | The signaling server: rooms, presence, the WebRTC signaling relay, device pairing, TURN credentials. Runs standalone or on your own Node HTTP server. |
 | `lib/` | The drop-in client library: `Call` for a person, `DeviceSession` for a paired device. Framework-free, with an optional React hook. |
-| `client/` | The extracted app (React): rooms, free-form video tiles, settings, remote cameras, the device page. |
+| `client/` | The call app (React): everyone on an auto-fitting stage, call controls, settings, phones as cameras, the device page. |
 | `demo/` | A minimal integration: a stand-in host site that mints tokens and runs signaling, and a plain-TypeScript page using the lib. |
 
 Media never touches the server: it only introduces peers and relays their
@@ -185,8 +185,8 @@ signaling server on another origin.
 browser — the server through real sockets, the mesh's negotiation state machine,
 the signaling client, the media helpers. **browser** (Chromium, with a fake
 camera and microphone): two calls carrying real media through the real server,
-a paired device end to end, the React hook, audio playback, and the video tiles
-under real pointer input. `npm run typecheck` checks every package.
+a paired device end to end, the React hook, audio playback, and the call stage
+(who is shown, how big, and what a bad connection looks like). `npm run typecheck` checks every package.
 
 ## Known limitations
 
