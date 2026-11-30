@@ -38,8 +38,10 @@ function keyFor(secret: string): Uint8Array {
   return new TextEncoder().encode(secret)
 }
 
-/** Keep only the claims this server understands, and only if well-formed. */
-function claimsFrom(payload: Record<string, unknown>): TokenClaims | null {
+/** Keep only the claims this server understands, and only if well-formed.
+ *  Applied to every verifier's output, the default one and a host's alike:
+ *  whoever vouched for the claims, they still have to fit on the wire. */
+export function checkClaims(payload: Record<string, unknown>): TokenClaims | null {
   const { sub, room, name, meta } = payload
   if (!isPeerId(sub)) return null
   const claims: TokenClaims = { sub }
@@ -74,7 +76,7 @@ export function createTokenVerifier(
         requiredClaims: ['exp', 'sub'],
         currentDate: new Date(now()),
       })
-      return claimsFrom(payload)
+      return checkClaims(payload)
     } catch {
       return null
     }

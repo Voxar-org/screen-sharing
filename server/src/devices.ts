@@ -118,6 +118,11 @@ export class DeviceRegistry {
     return token
   }
 
+  /** The room a pending code would pair into, without spending it. */
+  tokenRoom(token: string): string | undefined {
+    return this.tokens.get(token)?.roomId
+  }
+
   claim(token: string, label: string, now: number): (DeviceRecord & { secret: string }) | null {
     const pending = this.tokens.get(token)
     if (!pending) return null
