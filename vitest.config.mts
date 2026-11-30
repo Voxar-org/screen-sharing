@@ -49,6 +49,7 @@ export default defineConfig(async () => {
             'server/test/**/*.test.ts',
             'lib/test/*.test.ts',
             'client/test/*.test.ts',
+            'demo/test/*.test.ts',
           ],
         },
       },

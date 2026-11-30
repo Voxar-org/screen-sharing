@@ -11,7 +11,7 @@ that taught.
 | `server/` | The signaling server: rooms, presence, the WebRTC signaling relay, device pairing, TURN credentials. Runs standalone or on your own Node HTTP server. |
 | `lib/` | The drop-in client library: `Call` for a person, `DeviceSession` for a paired device. Framework-free, with an optional React hook. |
 | `client/` | The call app (React): everyone on an auto-fitting stage, call controls, settings, phones as cameras, the device page. |
-| `demo/` | A minimal integration: a stand-in host site that mints tokens and runs signaling, and a plain-TypeScript page using the lib. |
+| `demo/` | A server and client to use it with friends: create a room, share its link. One process: the client app, a small rooms API, and the library's signaling. |
 
 Media never touches the server: it only introduces peers and relays their
 signaling. Every person sends to every other person directly (a full mesh), via
@@ -23,7 +23,7 @@ a TURN relay when their networks need one.
 npm install
 npx playwright install chromium        # only for the browser tests
 
-# The demo: one process, http://localhost:5180
+# The demo: one process, http://localhost:5180 (HTTPS=1 for phones on the LAN)
 npm run dev --workspace=demo
 
 # Or the client app against the standalone server:
@@ -57,8 +57,8 @@ const token = await mintToken({ sub: user.id, name: user.name, room }, process.e
 ```
 
 With no host site in front of the server, mint them by hand — one per person,
-pinned to a room, or without `--room` to let its holder start a new room or
-join one by name (the first valid join creates a room):
+pinned to a room, or without `--room` to let its holder start a new room (the
+first valid join creates a room):
 
 ```sh
 TOKEN_SECRET=... npm run token --workspace=server -- --sub ann --name Ann --room standup --url https://calls.example.com
@@ -143,8 +143,8 @@ The snapshot has two halves. `connection`: status, who you are, the people
 remote camera feeds as `MediaStream`s, who is speaking, mute and device state,
 per-peer latency and video health. Actions are methods: `toggleMute`,
 `enableCamera`, `setMic`, `setOutput`, `reportViewSize` (tell a sender how wide
-you render its feed, so it encodes no larger), `requestDevicePairing`,
-`controlDevice`, `leave`.
+you render its feed, so it encodes no larger),
+`requestDevicePairing`, `controlDevice`, `leave`.
 
 Remote voices play by themselves through hidden `<audio>` elements the call
 manages (never WebAudio — see the lessons). Pass `audio: false` to play
@@ -168,16 +168,28 @@ new DeviceSession({ url, token: codeFromTheLink, onPaired: (id) => history.repla
 and, after pairing, `new DeviceSession({ url, deviceId })` on every reload. The
 client app's `/device/...` routes are exactly that.
 
+## The demo
+
+`npm run dev --workspace=demo` (add `HTTPS=1` for phones on the LAN) serves
+everything from one process: the client app, the library's signaling, and a
+small rooms API (`demo/src/rooms.ts`) that is the demo being a host site.
+**Create a room** with your name, and **Share link** gives the link for your
+friends; they open it, type a name, and are in. Anyone who reaches the demo
+can create a room, and anyone with a room's link can join it — that is the
+demo's whole access model. Tokens live 12 hours; set `TOKEN_SECRET` to keep
+them valid across a restart.
+
 ## The client app
 
-The call is `/`, and the token is all it goes by: a token that names a room
-goes straight into it; one that leaves the room open offers to start a new
-room or join one by name. No address names a room. `/device/<code>` and
+The app is `/`, and the token is all it goes by: one that names a room goes
+straight into it; one that leaves the room open creates one. Nobody types a
+room name. Served by the demo, it also creates rooms and gives each a **Share
+link** (`/#join=<code>`): whoever opens it types their name and is in. `/device/<code>` and
 `/device/d/<id>` are the device page. It finds tokens, in order: an endpoint on
 your site set at build time as `VITE_TOKEN_URL` (called with the user's
 cookies, answering `{ "token": "…" }`); a link `/#token=<jwt>` (taken out of
 the address bar and kept for the tab); the server's `/dev-token` when built
-with `VITE_DEV_TOKENS=1`; otherwise it asks for a token or link to be pasted.
+with `VITE_DEV_TOKENS=1`; otherwise it offers to create a room or paste a link.
 `VITE_SIGNAL_URL` points it at a signaling server on another origin.
 
 ## Tests

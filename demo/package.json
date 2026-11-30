@@ -4,15 +4,16 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx --conditions=source host.ts",
-    "build": "vite build"
+    "dev": "tsx --conditions=source host.ts"
   },
   "dependencies": {
     "@screen-sharing/lib": "0.1.0",
-    "@screen-sharing/server": "0.1.0"
+    "@screen-sharing/server": "0.1.0",
+    "@vitejs/plugin-react": "^6.1.0"
   },
   "devDependencies": {
     "@types/node": "^22.20.1",
+    "@vitejs/plugin-basic-ssl": "^2.3.0",
     "tsx": "^4.23.12",
     "vite": "^8.2.2"
   }

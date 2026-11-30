@@ -1,103 +1,64 @@
 /**
- * The demo's "host site": a stand-in for YOUR web app, showing the server half
- * of an integration in one file.
+ * The demo: a server and a client, to use the library with friends.
  *
- * 1. Your site already has users. Here that is a cookie holding a name, set by
- *    a one-field form — a placeholder for real sign-in, with no security of
- *    its own.
- * 2. Your site mints a join token for the signed-in user (`/api/call-token`),
- *    with the secret it shares with the signaling server.
- * 3. The signaling server runs on your HTTP server (`attachSignaling`), so the
- *    page, the token endpoint and the WebSocket share one origin.
+ * One process serves it all on one origin:
+ * - the page — the client app, with its room screen;
+ * - the rooms API (src/rooms.ts): create a room, join one with its link;
+ * - signaling, from the library (`attachSignaling`), on the same HTTP server.
  *
- * The page itself (src/main.ts) only ever sees tokens.
+ * This file is also the shape of an integration: a host site owns who may be
+ * in which room and mints their tokens with `mintToken`; the library verifies
+ * them and runs the rooms. Here, anyone may create a room, and anyone with its
+ * link may join.
+ *
+ * `HTTPS=1` serves a self-signed certificate: a phone on the LAN gets a camera
+ * and microphone only in a secure context.
  */
-import { randomBytes, randomUUID } from 'node:crypto'
-import { createServer, type IncomingMessage } from 'node:http'
+import { randomBytes } from 'node:crypto'
+import { createServer as createHttpServer, type RequestListener } from 'node:http'
+import { createServer as createHttpsServer } from 'node:https'
+import { fileURLToPath } from 'node:url'
+import react from '@vitejs/plugin-react'
+import { getCertificate } from '@vitejs/plugin-basic-ssl'
 import { createServer as createVite } from 'vite'
-import { attachSignaling, createTokenVerifier, mintToken } from '@screen-sharing/server'
+import { attachSignaling, createTokenVerifier, MIN_SECRET_LENGTH } from '@screen-sharing/server'
+import { roomsApi } from './src/rooms.js'
 
 const PORT = Number(process.env.PORT ?? 5180)
-// Shared by the token minter and the verifier. In a real deployment it comes
-// from configuration, and the signaling server may be another process.
+// Signs every token. From the environment to survive a restart; otherwise
+// fresh, and a restart sends everyone back to their room link.
 const SECRET = process.env.TOKEN_SECRET ?? randomBytes(32).toString('hex')
+if (SECRET.length < MIN_SECRET_LENGTH) throw new Error(`TOKEN_SECRET must be at least ${MIN_SECRET_LENGTH} characters`)
 
-interface DemoUser {
-  id: string
-  name: string
+const rooms = roomsApi({ secret: SECRET })
+
+const handler: RequestListener = (req, res) => {
+  rooms(req, res).then(
+    (handled) => {
+      if (!handled) vite.middlewares(req, res)
+    },
+    () => {
+      if (!res.headersSent) res.writeHead(500)
+      res.end()
+    },
+  )
 }
 
-function userOf(req: IncomingMessage): DemoUser | null {
-  const cookie = (req.headers.cookie ?? '').split(';').map((c) => c.trim()).find((c) => c.startsWith('demo-user='))
-  if (!cookie) return null
-  try {
-    const user = JSON.parse(decodeURIComponent(cookie.slice('demo-user='.length))) as DemoUser
-    return typeof user.id === 'string' && typeof user.name === 'string' ? user : null
-  } catch {
-    return null
-  }
-}
+const useHttps = process.env.HTTPS === '1'
+const pem = useHttps ? await getCertificate(fileURLToPath(new URL('node_modules/.cache/demo-ssl', import.meta.url))) : null
+const http = pem ? createHttpsServer({ key: pem, cert: pem }, handler) : createHttpServer(handler)
 
-async function body(req: IncomingMessage): Promise<string> {
-  let raw = ''
-  for await (const chunk of req) {
-    raw += chunk
-    if (raw.length > 4096) throw new Error('too large')
-  }
-  return raw
-}
-
-const http = createServer(async (req, res) => {
-  const url = new URL(req.url ?? '/', 'http://localhost')
-  try {
-    if (url.pathname === '/api/me') {
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(userOf(req)))
-      return
-    }
-    if (url.pathname === '/api/login' && req.method === 'POST') {
-      const name = String(JSON.parse(await body(req)).name ?? '').trim().slice(0, 64)
-      if (!name) {
-        res.writeHead(400).end()
-        return
-      }
-      const user: DemoUser = { id: `demo-${randomUUID().slice(0, 8)}`, name }
-      res
-        .writeHead(200, {
-          'set-cookie': `demo-user=${encodeURIComponent(JSON.stringify(user))}; Path=/; HttpOnly; SameSite=Lax`,
-          'content-type': 'application/json',
-        })
-        .end(JSON.stringify(user))
-      return
-    }
-    if (url.pathname === '/api/call-token') {
-      const user = userOf(req)
-      const room = url.searchParams.get('room')
-      if (!user || !room) {
-        res.writeHead(401).end()
-        return
-      }
-      // The host decides who may join which room; this demo lets anyone signed
-      // in join any room. The token pins the room, so it cannot be reused for
-      // another, and expires in minutes — the lib asks again on reconnect.
-      const token = await mintToken({ sub: user.id, name: user.name, room }, SECRET, { ttlSeconds: 300 })
-      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ token }))
-      return
-    }
-    vite.middlewares(req, res)
-  } catch {
-    if (!res.headersSent) res.writeHead(500)
-    res.end()
-  }
-})
-
-// Vite serves the page and its hot reload on the same server — which only works
-// because the signaling endpoint leaves other WebSocket paths alone.
+// The client app, served by Vite on this same server, hot reload included —
+// which works because signaling leaves other WebSocket paths alone.
 const vite = await createVite({
-  root: import.meta.dirname,
+  configFile: false,
+  root: fileURLToPath(new URL('../client', import.meta.url)),
+  plugins: [react()],
+  resolve: { conditions: ['source', 'module', 'browser', 'development|production'] },
   appType: 'spa',
   server: { middlewareMode: true, hmr: { server: http } },
 })
 
 attachSignaling(http, { verifyToken: createTokenVerifier(SECRET) })
 
-http.listen(PORT, () => console.log(`demo on http://localhost:${PORT}`))
+http.listen(PORT, () => console.log(`demo on ${useHttps ? 'https' : 'http'}://localhost:${PORT}`))
