@@ -17,6 +17,11 @@ describe('screen-sharing-token', () => {
     expect(claims).toMatchObject({ sub: 'ann', room: 'standup', name: 'Ann' })
   })
 
+  test('without --room the token leaves the room open: its holder starts or picks one', async () => {
+    const claims = await createTokenVerifier(SECRET)(await tokenCommand(['--sub', 'ann'], env))
+    expect(claims).toEqual({ sub: 'ann' })
+  })
+
   test('with --url it prints the link to open instead: the token, and nothing else', async () => {
     const out = await tokenCommand(['--sub', 'ann', '--room', 'standup', '--url', 'https://192.168.1.2:5173'], env)
     const link = new URL(out)
@@ -37,7 +42,6 @@ describe('screen-sharing-token', () => {
 
   test('refuses what the server would refuse, rather than printing a dead token', async () => {
     await expect(tokenCommand(['--room', 'r'], env)).rejects.toThrow(/--sub/)
-    await expect(tokenCommand(['--sub', 'ann'], env)).rejects.toThrow(/--room/)
     await expect(tokenCommand(['--sub', 'device:x', '--room', 'r'], env)).rejects.toThrow(/sub/)
     await expect(tokenCommand(['--sub', 'ann', '--room', '../x'], env)).rejects.toThrow(/room/)
     await expect(tokenCommand(['--sub', 'ann', '--room', 'r', '--hours', '0'], env)).rejects.toThrow(/--hours/)

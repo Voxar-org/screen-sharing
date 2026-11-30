@@ -57,8 +57,8 @@ const token = await mintToken({ sub: user.id, name: user.name, room }, process.e
 ```
 
 With no host site in front of the server, mint them by hand — one per person,
-pinned to a room; starting a room and joining one are the same token, since
-the first valid join creates the room:
+pinned to a room, or without `--room` to let its holder start a new room or
+join one by name (the first valid join creates a room):
 
 ```sh
 TOKEN_SECRET=... npm run token --workspace=server -- --sub ann --name Ann --room standup --url https://calls.example.com
