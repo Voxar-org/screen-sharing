@@ -7,10 +7,38 @@
       "source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./react": {
+      "source": "./src/react.ts",
+      "types": "./dist/react.d.ts",
+      "import": "./dist/react.js"
+    },
+    "./bundle": {
+      "import": "./dist/screen-sharing.js"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && esbuild src/index.ts --bundle --format=esm --target=es2022 --conditions=source --minify --sourcemap --outfile=dist/screen-sharing.js"
+  },
   "dependencies": {
     "@screen-sharing/protocol": "0.1.0"
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.4",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "esbuild": "^0.28.2"
   }
 }

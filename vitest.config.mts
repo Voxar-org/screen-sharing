@@ -2,6 +2,7 @@ import { createServer } from 'node:net'
 import { cpus } from 'node:os'
 import { defineConfig } from 'vitest/config'
 import { playwright } from '@vitest/browser-playwright'
+import react from '@vitejs/plugin-react'
 
 // Workspace packages resolve to their TypeScript source through the `source`
 // export condition, so nothing has to be built before it can be tested.
@@ -53,6 +54,7 @@ export default defineConfig(async () => {
       },
       {
         resolve,
+        plugins: [react()],
         // The page talks to its own origin, as the client app does in dev; the
         // proxy carries it to the real signaling server.
         server: {
@@ -65,7 +67,7 @@ export default defineConfig(async () => {
           name: 'browser',
           globalSetup: ['test/globalSetup.ts'],
           sequence: { groupOrder: 1 },
-          include: ['lib/test/browser/**/*.test.ts', 'client/test/browser/**/*.test.tsx'],
+          include: ['lib/test/browser/**/*.test.{ts,tsx}', 'client/test/browser/**/*.test.tsx'],
           browser: {
             enabled: true,
             headless: true,

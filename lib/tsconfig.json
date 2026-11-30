@@ -2,6 +2,7 @@
   "extends": "../tsconfig.base.json",
   "compilerOptions": {
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
     // Node types for the tests that read files; the build config has none, so
     // library source cannot come to depend on Node.
     "types": ["node"]
