@@ -28,7 +28,7 @@ npm run dev --workspace=demo
 
 # Or the client app against the standalone server:
 TOKEN_SECRET=$(openssl rand -hex 32) DEV_INSECURE_TOKENS=1 npm run dev   # server on :8080
-npm run dev --workspace=client                                           # app on :5173
+VITE_DEV_TOKENS=1 npm run dev --workspace=client                         # app on :5173
 ```
 
 Open two browser windows (the client app gives each tab its own development
@@ -171,13 +171,14 @@ client app's `/device/...` routes are exactly that.
 ## The client app
 
 The call is `/`, and the token is all it goes by: a token that names a room
-goes straight into it, and only one that leaves the room open asks which room.
-No address names a room. `/device/<code>` and `/device/d/<id>` are the device
-page. It finds tokens, in order: an endpoint on your site set at build time as
-`VITE_TOKEN_URL` (called with the user's cookies, answering
-`{ "token": "…" }`); a link `/#token=<jwt>` (taken out of the address bar and
-kept for the tab); or, for development, the server's `/dev-token`. `VITE_SIGNAL_URL` points it at a
-signaling server on another origin.
+goes straight into it; one that leaves the room open offers to start a new
+room or join one by name. No address names a room. `/device/<code>` and
+`/device/d/<id>` are the device page. It finds tokens, in order: an endpoint on
+your site set at build time as `VITE_TOKEN_URL` (called with the user's
+cookies, answering `{ "token": "…" }`); a link `/#token=<jwt>` (taken out of
+the address bar and kept for the tab); the server's `/dev-token` when built
+with `VITE_DEV_TOKENS=1`; otherwise it asks for a token or link to be pasted.
+`VITE_SIGNAL_URL` points it at a signaling server on another origin.
 
 ## Tests
 

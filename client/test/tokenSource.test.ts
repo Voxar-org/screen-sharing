@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
-import { roomOf, signalUrl, takeLinkToken, tokenSource } from '../src/tokenSource.js'
+import { newRoomName, roomOf, signalUrl, takeLinkToken, tokenFromInput, tokenSource } from '../src/tokenSource.js'
+import { isRoomId } from '@screen-sharing/protocol'
 
 // How the client app gets a join token. The host site owns auth, so the app
 // never decides who someone is; it only carries what the host gave it, in one
@@ -50,6 +51,27 @@ describe('the room a token names', () => {
     expect(roomOf(tokenWith({ sub: 'ann', room: '../x' }))).toBeNull()
     expect(roomOf('garbage')).toBeNull()
     expect(roomOf('a.%%%.c')).toBeNull()
+  })
+})
+
+describe('a token pasted by hand', () => {
+  test('is taken whole, or out of the link it came in', () => {
+    expect(tokenFromInput('  aaa.bbb.ccc \n')).toBe('aaa.bbb.ccc')
+    expect(tokenFromInput('https://calls.example/#token=aaa.bbb.ccc')).toBe('aaa.bbb.ccc')
+  })
+
+  test('anything that is not a token is not one', () => {
+    expect(tokenFromInput('')).toBeNull()
+    expect(tokenFromInput('standup')).toBeNull()
+    expect(tokenFromInput('https://calls.example/')).toBeNull()
+  })
+})
+
+describe('a new room', () => {
+  test('gets a name the server accepts, and a different one each time', () => {
+    const a = newRoomName()
+    expect(isRoomId(a)).toBe(true)
+    expect(newRoomName()).not.toBe(a)
   })
 })
 

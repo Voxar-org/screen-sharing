@@ -36,6 +36,25 @@ export function takeLinkToken(
   return storage.getItem(LINK_KEY)
 }
 
+/** A token pasted by hand: the token itself, or a link carrying one. */
+export function tokenFromInput(text: string): string | null {
+  const trimmed = text.trim()
+  const hash = trimmed.includes('#') ? trimmed.slice(trimmed.indexOf('#') + 1) : null
+  const candidate = hash !== null ? new URLSearchParams(hash).get('token') : trimmed
+  return candidate && /^[\w-]+\.[\w-]+\.[\w-]+$/.test(candidate) ? candidate : null
+}
+
+/** A fresh room name for someone starting a room: short enough to read out,
+ *  random enough not to land in someone else's. */
+export function newRoomName(): string {
+  return `room-${crypto.randomUUID().slice(0, 8)}`
+}
+
+/** Keep a pasted token for the tab, exactly as a link's would be. */
+export function keepToken(storage: KeyValueStorage, token: string): void {
+  storage.setItem(LINK_KEY, token)
+}
+
 /** The room a token is pinned to, or null when it leaves the room open.
  *  Read, not verified: the server checks the signature on join, and a token
  *  that lies about its room is refused there. */

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { CallPage } from './CallPage.js'
-import { JoinPage } from './JoinPage.js'
-import { roomOf, takeLinkToken, tokenSource } from './tokenSource.js'
+import { JoinPage, TokenPage } from './JoinPage.js'
+import { keepToken, roomOf, takeLinkToken, tokenSource } from './tokenSource.js'
 
 /** A per-tab development identity: two tabs are two people, and a reload is the
  *  same person coming back (so the room holds their place). */
@@ -13,6 +13,10 @@ function devSub(): string {
   }
   return sub
 }
+
+/** Development sign-in through the server's /dev-token, only when asked for
+ *  by name: a dev server is not a dev token endpoint. */
+const devTokens = import.meta.env.VITE_DEV_TOKENS === '1'
 
 /** The room picked for a token that leaves it open, kept for reloads. */
 const PICKED_KEY = 'screen-sharing:room'
@@ -30,9 +34,13 @@ type Phase =
  * address never names a room.
  */
 export function Home() {
-  const linkToken = useMemo(() => takeLinkToken(location, (url) => history.replaceState(null, '', url), sessionStorage), [])
+  const [linkToken, setLinkToken] = useState(() =>
+    takeLinkToken(location, (url) => history.replaceState(null, '', url), sessionStorage),
+  )
   const tokenUrl = import.meta.env.VITE_TOKEN_URL
-  const dev = !tokenUrl && !linkToken && import.meta.env.DEV
+  /** Nothing to get a token from: ask for one. */
+  const needsToken = !tokenUrl && !linkToken && !devTokens
+  const dev = !tokenUrl && !linkToken && devTokens
   const [devName, setDevName] = useState(() => localStorage.getItem('screen-sharing:dev-name') ?? '')
   const token = useMemo(
     () =>
@@ -46,9 +54,19 @@ export function Home() {
   )
   const [phase, setPhase] = useState<Phase>({ at: 'token' })
   const [open, setOpen] = useState(false)
+  /** Forget the token this tab holds and ask for another; only for a pasted
+   *  or linked one — an endpoint's is the host's to change. */
+  const otherToken = tokenUrl
+    ? null
+    : () => {
+        sessionStorage.removeItem('screen-sharing:token')
+        sessionStorage.removeItem(PICKED_KEY)
+        setLinkToken(null)
+        setPhase({ at: 'token' })
+      }
 
   useEffect(() => {
-    if (phase.at !== 'token') return
+    if (phase.at !== 'token' || needsToken) return
     let live = true
     token().then(
       (first) => {
@@ -64,7 +82,18 @@ export function Home() {
     return () => {
       live = false
     }
-  }, [phase.at, token])
+  }, [phase.at, token, needsToken])
+
+  if (needsToken) {
+    return (
+      <TokenPage
+        onToken={(pasted) => {
+          keepToken(sessionStorage, pasted)
+          setLinkToken(pasted)
+        }}
+      />
+    )
+  }
 
   switch (phase.at) {
     case 'token':
@@ -75,6 +104,7 @@ export function Home() {
           <div className="card">
             <h2>Cannot join</h2>
             <p className="error">{phase.error}</p>
+            {otherToken && <button onClick={otherToken}>Use a different token</button>}
           </div>
         </div>
       )
@@ -82,6 +112,7 @@ export function Home() {
       return (
         <JoinPage
           dev={dev}
+          onOtherToken={otherToken}
           onJoin={(room, name) => {
             sessionStorage.setItem(PICKED_KEY, room)
             if (dev) {
