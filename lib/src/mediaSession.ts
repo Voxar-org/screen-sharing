@@ -586,6 +586,15 @@ export class MediaSession {
       return
     }
     this.applyMute()
+    // Connections made while capture was starting — someone greeted us during
+    // the permission prompt — were populated with no microphone to add. Give
+    // them ours now; addTrack renegotiates the connection in place. Without
+    // this they would hear nothing from us for the rest of the call, while we
+    // heard them (inherited from dndtable, found by two calls joining at once).
+    for (const [peerId, pc] of this.mesh.entries()) {
+      if (this.deps.isDevice(peerId)) continue
+      for (const track of this.localStream.getTracks()) pc.addTrack(track, this.localStream)
+    }
     this.update({ status: 'on' })
     this.watchVolume(this.deps.selfId, this.localStream)
     void this.refreshDevices()
