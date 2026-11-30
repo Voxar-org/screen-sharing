@@ -12,10 +12,12 @@
   "bin": {
     "screen-sharing-server": "./dist/main.js"
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "dev": "tsx watch --conditions=source src/main.ts",
-    "build": "tsc -p tsconfig.build.json && esbuild src/main.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/main.js --sourcemap --conditions=source --packages=external --alias:@screen-sharing/protocol=../protocol/src/index.ts",
+    "build": "tsc -p tsconfig.build.json && esbuild src/main.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/main.js --sourcemap --conditions=source --external:ws --external:jose",
     "start": "node dist/main.js"
   },
   "dependencies": {
