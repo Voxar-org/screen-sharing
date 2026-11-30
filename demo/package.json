@@ -1,0 +1,19 @@
+{
+  "name": "@screen-sharing/demo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx --conditions=source host.ts",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@screen-sharing/lib": "0.1.0",
+    "@screen-sharing/server": "0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.1",
+    "tsx": "^4.23.12",
+    "vite": "^8.2.2"
+  }
+}
