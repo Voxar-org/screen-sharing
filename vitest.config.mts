@@ -66,6 +66,7 @@ export default defineConfig(async () => {
         test: {
           name: 'browser',
           globalSetup: ['test/globalSetup.ts'],
+          setupFiles: ['client/test/browser/setup.ts'],
           sequence: { groupOrder: 1 },
           include: ['lib/test/browser/**/*.test.{ts,tsx}', 'client/test/browser/**/*.test.tsx'],
           browser: {

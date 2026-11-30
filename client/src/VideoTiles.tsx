@@ -43,7 +43,7 @@ interface Props {
   plateOpacity: number
   /** How long trouble must last before a tile badges it. Injected so the
    * placement tests can neutralise the wait — the timing itself is covered in
-   * `client/test/videoHealth.test.ts`, where it needs no browser. */
+   * `lib/test/videoHealth.test.ts`, where it needs no browser. */
   settleMs?: number
 }
 
