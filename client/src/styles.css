@@ -702,6 +702,22 @@ details[open] > summary::before {
 
 /* --- start or join --- */
 
+button.link {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 0.85rem;
+  justify-self: center;
+}
+
+button.link:hover:not(:disabled) {
+  color: var(--text);
+  filter: none;
+}
+
+
 .divider {
   display: flex;
   align-items: center;
@@ -717,22 +733,25 @@ details[open] > summary::before {
   border-top: 1px solid var(--border);
 }
 
-.join-row {
-  display: flex;
-  gap: 8px;
+.stack {
+  display: grid;
+  gap: 10px;
 }
 
-button.link {
-  background: none;
-  border: 0;
-  padding: 0;
-  color: var(--muted);
-  font-weight: 500;
+.stack h2 {
+  margin: 0;
+}
+
+.share-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  padding: 0.45em 0.9em;
   font-size: 0.85rem;
-  justify-self: center;
 }
 
-button.link:hover:not(:disabled) {
-  color: var(--text);
-  filter: none;
+.share-link .icon {
+  width: 18px;
+  height: 18px;
 }

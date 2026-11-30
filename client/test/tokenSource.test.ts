@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { newRoomName, roomOf, signalUrl, takeLinkToken, tokenFromInput, tokenSource } from '../src/tokenSource.js'
+import { createRoom, isStartedRoom, joinRoom, linkFromInput, newRoomName, roomOf, shareCodeFor, takeShareCode, signalUrl, takeLinkToken, tokenSource } from '../src/tokenSource.js'
 import { isRoomId } from '@screen-sharing/protocol'
 
 // How the client app gets a join token. The host site owns auth, so the app
@@ -41,6 +41,15 @@ describe('a link carrying a token', () => {
   })
 })
 
+describe("a room's share link", () => {
+  test('is taken out of the address bar: it is for joining once, not for bookmarking', () => {
+    const replaced: string[] = []
+    expect(takeShareCode({ hash: '#join=abc_DEF-123', pathname: '/', search: '' }, (url) => replaced.push(url))).toBe('abc_DEF-123')
+    expect(replaced).toEqual(['/'])
+    expect(takeShareCode({ hash: '#token=x.y.z', pathname: '/', search: '' }, () => {})).toBeNull()
+  })
+})
+
 describe('the room a token names', () => {
   test('is read from its claims: the token decides, not the address', () => {
     expect(roomOf(tokenWith({ sub: 'ann', room: 'standup' }))).toBe('standup')
@@ -54,16 +63,52 @@ describe('the room a token names', () => {
   })
 })
 
-describe('a token pasted by hand', () => {
-  test('is taken whole, or out of the link it came in', () => {
-    expect(tokenFromInput('  aaa.bbb.ccc \n')).toBe('aaa.bbb.ccc')
-    expect(tokenFromInput('https://calls.example/#token=aaa.bbb.ccc')).toBe('aaa.bbb.ccc')
+describe('a link pasted by hand', () => {
+  test("is a room's share link, a link with a token, or a bare token", () => {
+    expect(linkFromInput(' https://x.example/#join=abc_DEF-123 ')).toEqual({ share: 'abc_DEF-123' })
+    expect(linkFromInput('https://calls.example/#token=aaa.bbb.ccc')).toEqual({ token: 'aaa.bbb.ccc' })
+    expect(linkFromInput('  aaa.bbb.ccc \n')).toEqual({ token: 'aaa.bbb.ccc' })
   })
 
-  test('anything that is not a token is not one', () => {
-    expect(tokenFromInput('')).toBeNull()
-    expect(tokenFromInput('standup')).toBeNull()
-    expect(tokenFromInput('https://calls.example/')).toBeNull()
+  test('anything else is not a link', () => {
+    for (const text of ['', 'standup', 'https://calls.example/', 'https://x/#join=']) expect(linkFromInput(text), text).toBeNull()
+  })
+})
+
+/** A fetch that records what it was asked and answers with `body`. */
+function answering(body: unknown, status = 200) {
+  const sent: Array<[string, RequestInit | undefined]> = []
+  const fetch = async (url: string, init?: RequestInit) => {
+    sent.push([url, init])
+    return new Response(status === 200 ? JSON.stringify(body) : '', { status })
+  }
+  return { sent, fetch }
+}
+
+describe('the rooms the demo serves', () => {
+  test("creating one asks for a room of one's own, by name", async () => {
+    const { sent, fetch } = answering({ token: 'tok', share: 'code' })
+    expect(await createRoom(fetch, 'Ann')).toEqual({ token: 'tok', share: 'code' })
+    expect(sent).toEqual([['/api/rooms', { method: 'POST', body: JSON.stringify({ name: 'Ann' }) }]])
+  })
+
+  test('joining one gives its share code and a name', async () => {
+    const { sent, fetch } = answering({ token: 'tok' })
+    expect(await joinRoom(fetch, 'code', 'Bob')).toBe('tok')
+    expect(sent).toEqual([['/api/join', { method: 'POST', body: JSON.stringify({ share: 'code', name: 'Bob' }) }]])
+  })
+
+  test("its share code is asked for with the token one is in it with", async () => {
+    const { sent, fetch } = answering({ share: 'code' })
+    expect(await shareCodeFor(fetch, 'tok')).toBe('code')
+    expect(sent).toEqual([['/api/share', { method: 'POST', headers: { authorization: 'Bearer tok' } }]])
+  })
+
+  test('a refusal is said in words a person can act on', async () => {
+    await expect(createRoom(answering(null, 404).fetch, 'Ann')).rejects.toThrow(/does not let anyone create a room/)
+    await expect(createRoom(answering(null, 429).fetch, 'Ann')).rejects.toThrow(/too many/i)
+    await expect(joinRoom(answering(null, 404).fetch, 'x', 'Bob')).rejects.toThrow(/no longer works/)
+    await expect(shareCodeFor(answering(null, 401).fetch, 'tok')).resolves.toBeNull()
   })
 })
 
@@ -72,6 +117,15 @@ describe('a new room', () => {
     const a = newRoomName()
     expect(isRoomId(a)).toBe(true)
     expect(newRoomName()).not.toBe(a)
+  })
+
+  test('is known for one, so the screen can leave its random name out', () => {
+    expect(isStartedRoom(newRoomName())).toBe(true)
+    expect(isStartedRoom('standup')).toBe(false)
+  })
+
+  test('that cannot be guessed: 128 random bits, since anyone holding a token without a room can join one they can name', () => {
+    expect(newRoomName()).toMatch(/^room-[A-Za-z0-9_-]{22}$/)
   })
 })
 

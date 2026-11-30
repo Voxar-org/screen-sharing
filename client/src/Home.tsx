@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { CallPage } from './CallPage.js'
-import { JoinPage, TokenPage } from './JoinPage.js'
-import { keepToken, roomOf, takeLinkToken, tokenSource } from './tokenSource.js'
+import { NamePage, StartPage, TokenPage } from './JoinPage.js'
+import { isStartedRoom, joinRoom, keepToken, roomOf, takeLinkToken, takeShareCode, tokenSource } from './tokenSource.js'
 
 /** A per-tab development identity: two tabs are two people, and a reload is the
  *  same person coming back (so the room holds their place). */
@@ -25,6 +25,7 @@ type Phase =
   | { at: 'token' }
   | { at: 'refused'; error: string }
   | { at: 'pick' }
+  | { at: 'name'; share: string; error: string | null }
   | { at: 'call'; room: string | undefined; attempt: number }
   | { at: 'left'; room: string | undefined; name: string | null }
 
@@ -37,6 +38,8 @@ export function Home() {
   const [linkToken, setLinkToken] = useState(() =>
     takeLinkToken(location, (url) => history.replaceState(null, '', url), sessionStorage),
   )
+  /** Opened a room's share link: asked for a name before anything else. */
+  const [shareCode] = useState(() => takeShareCode(location, (url) => history.replaceState(null, '', url)))
   const tokenUrl = import.meta.env.VITE_TOKEN_URL
   /** Nothing to get a token from: ask for one. */
   const needsToken = !tokenUrl && !linkToken && !devTokens
@@ -52,7 +55,12 @@ export function Home() {
       }),
     [tokenUrl, linkToken, dev, devName],
   )
-  const [phase, setPhase] = useState<Phase>({ at: 'token' })
+  const [phase, setPhase] = useState<Phase>(shareCode ? { at: 'name', share: shareCode, error: null } : { at: 'token' })
+  const enterWith = (token: string) => {
+    keepToken(sessionStorage, token)
+    setLinkToken(token)
+    setPhase({ at: 'token' })
+  }
   const [open, setOpen] = useState(false)
   /** Forget the token this tab holds and ask for another; only for a pasted
    *  or linked one — an endpoint's is the host's to change. */
@@ -84,15 +92,21 @@ export function Home() {
     }
   }, [phase.at, token, needsToken])
 
-  if (needsToken) {
+  if (phase.at === 'name') {
     return (
-      <TokenPage
-        onToken={(pasted) => {
-          keepToken(sessionStorage, pasted)
-          setLinkToken(pasted)
-        }}
+      <NamePage
+        error={phase.error}
+        onName={(name) =>
+          joinRoom((url, init) => fetch(url, init), phase.share, name).then(enterWith, (error: unknown) =>
+            setPhase({ ...phase, error: error instanceof Error ? error.message : String(error) }),
+          )
+        }
       />
     )
+  }
+
+  if (needsToken) {
+    return <TokenPage onToken={enterWith} onShare={(share) => setPhase({ at: 'name', share, error: null })} />
   }
 
   switch (phase.at) {
@@ -104,16 +118,16 @@ export function Home() {
           <div className="card">
             <h2>Cannot join</h2>
             <p className="error">{phase.error}</p>
-            {otherToken && <button onClick={otherToken}>Use a different token</button>}
+            {otherToken && <button onClick={otherToken}>Use a different link</button>}
           </div>
         </div>
       )
     case 'pick':
       return (
-        <JoinPage
+        <StartPage
           dev={dev}
           onOtherToken={otherToken}
-          onJoin={(room, name) => {
+          onStart={(room, name) => {
             sessionStorage.setItem(PICKED_KEY, room)
             if (dev) {
               localStorage.setItem('screen-sharing:dev-name', name)
@@ -125,7 +139,7 @@ export function Home() {
       )
     case 'call':
       return (
-        // Keyed: a rejoin or another room is another call, not this one reconfigured.
+        // Keyed: another room is another call, not this one reconfigured.
         <CallPage
           key={`${phase.room ?? ''}/${phase.attempt}`}
           room={phase.room}
@@ -137,16 +151,26 @@ export function Home() {
       return (
         <div className="center-note">
           <div className="card">
-            <h2>{phase.name ? `Left ${phase.name}` : 'Not in a call'}</h2>
-            <button onClick={() => setPhase({ at: 'call', room: phase.room, attempt: Date.now() })}>Rejoin</button>
+            <h2>{phase.name && !isStartedRoom(phase.name) ? `Left ${phase.name}` : 'You left the room'}</h2>
+            <button
+              onClick={() => {
+                // Back as ourselves: the token kept for this tab, which after a
+                // share link is our own.
+                setLinkToken(takeLinkToken(location, () => {}, sessionStorage))
+                setPhase({ at: 'token' })
+              }}
+            >
+              Rejoin
+            </button>
             {open && (
               <button
+                className="ghost"
                 onClick={() => {
                   sessionStorage.removeItem(PICKED_KEY)
                   setPhase({ at: 'pick' })
                 }}
               >
-                Another room
+                Create a room
               </button>
             )}
           </div>

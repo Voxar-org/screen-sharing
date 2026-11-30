@@ -1,10 +1,10 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useCall } from '@screen-sharing/lib/react'
 import { Icon, type IconName } from './Icon.js'
 import { PairingDialog } from './RemoteDevicesPanel.js'
 import { SettingsPanel } from './SettingsPanel.js'
 import { Stage } from './Stage.js'
-import { signalUrl } from './tokenSource.js'
+import { isStartedRoom, shareCodeFor, signalUrl } from './tokenSource.js'
 
 /** One round control: an icon with its word beneath. `off` is the state a
  *  person would want to notice — muted, camera off. */
@@ -37,8 +37,8 @@ function Control({
 }
 
 /**
- * One call. `room` only when the token leaves the room open and the person
- * picked one; a token that names its room needs nothing more. Either way the
+ * One room. `room` only when the token leaves the room open and one was
+ * created; a token that names its room needs nothing more. Either way the
  * room shown is the one the server put us in.
  */
 export function CallPage({
@@ -59,6 +59,36 @@ export function CallPage({
   const roomName = connection.room ?? room ?? ''
 
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [shared, setShared] = useState<'copied' | 'failed' | null>(null)
+  // The room's share link, from the demo's server, asked for as soon as we
+  // are in so the button can copy within the tap itself: a browser grants the
+  // clipboard only to the gesture. None where the server keeps no links.
+  const [shareCode, setShareCode] = useState<string | null>(null)
+  const joined = connection.status === 'joined'
+  useEffect(() => {
+    if (!joined || shareCode !== null) return
+    let live = true
+    void token()
+      .then((current) => shareCodeFor((url, init) => fetch(url, init), current))
+      .then((code) => live && setShareCode(code), () => {})
+    return () => {
+      live = false
+    }
+  }, [joined, shareCode, token])
+  const shareLink = shareCode ? `${location.origin}/#${new URLSearchParams({ join: shareCode })}` : null
+  const share = () => {
+    if (!shareLink) return
+    // A phone's share sheet where there is one; the clipboard otherwise.
+    if (navigator.share) {
+      void navigator.share({ url: shareLink }).catch(() => {})
+      return
+    }
+    navigator.clipboard.writeText(shareLink).then(
+      () => setShared('copied'),
+      () => setShared('failed'),
+    )
+    setTimeout(() => setShared(null), 2000)
+  }
   const closeSettings = useCallback(() => setSettingsOpen(false), [])
   const reportViewSize = useCallback(
     (peerId: string, feedId: string, width: number) => call?.reportViewSize(peerId, feedId, width),
@@ -69,7 +99,7 @@ export function CallPage({
     return (
       <div className="center-note">
         <div className="card">
-          <h2>Could not join{roomName ? ` ${roomName}` : ''}</h2>
+          <h2>Could not join{roomName && !isStartedRoom(roomName) ? ` ${roomName}` : ''}</h2>
           <p className="error">{connection.error}</p>
           <button onClick={() => onExit(connection.room)}>Back</button>
         </div>
@@ -92,10 +122,19 @@ export function CallPage({
   return (
     <div className="call-layout">
       <header className="topbar">
-        <strong className="room-name">{roomName}</strong>
+        {/* A room the host named is worth showing; a started room's name is
+            128 random bits and says nothing. */}
+        <strong className="room-name">{roomName && !isStartedRoom(roomName) ? roomName : 'Room'}</strong>
         <span className="hint">
           {people} {people === 1 ? 'person' : 'people'}
         </span>
+        {shareLink && (
+          // Always in reach: the room's link is how anyone else gets in.
+          <button className="share-link" onClick={share} title={shareLink}>
+            <Icon name="link" />
+            {shared === 'copied' ? 'Link copied' : shared === 'failed' ? 'Could not copy' : 'Share link'}
+          </button>
+        )}
         {connection.status !== 'joined' && (
           <span className="status-chip" role="status">
             {connection.status === 'connecting' ? 'Connecting…' : 'Reconnecting…'}
@@ -131,11 +170,12 @@ export function CallPage({
           disabled={media.status !== 'on'}
           onClick={toggleCamera}
         />
-        <Control icon="phone" label="Add phone" onClick={() => call?.requestDevicePairing()} disabled={!call} />
+        <Control icon="phone" label="Add camera" onClick={() => call?.requestDevicePairing()} disabled={!call} />
         <Control icon="settings" label="Settings" onClick={() => setSettingsOpen(true)} disabled={!call} />
         <Control icon="leave" label="Leave" danger onClick={leave} />
       </footer>
       {call && <PairingDialog call={call} pairing={connection.deviceToken} />}
+
       {settingsOpen && call && <SettingsPanel call={call} snapshot={snapshot} onClose={closeSettings} />}
     </div>
   )

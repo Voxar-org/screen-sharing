@@ -29,7 +29,7 @@ export function App() {
         <div className="center-note">
           <div className="card">
             <h2>Nothing here</h2>
-            <p>Open the link you were given to join a call.</p>
+            <p>Open the link you were given to join a room.</p>
           </div>
         </div>
       )

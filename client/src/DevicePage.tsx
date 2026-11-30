@@ -68,7 +68,7 @@ const STATUS_TEXT = {
   online: 'Sending to the room',
   reconnecting: 'Connection lost — reconnecting…',
   rejected: 'This pairing is no longer valid. Ask the person you are with for a fresh code.',
-  incompatible: 'The call server was updated. Reload this page; if that does not help, try again in a minute.',
+  incompatible: 'The server was updated. Reload this page; if that does not help, try again in a minute.',
   displaced: 'This camera was opened in another tab or window, which is sending now. Reload here to take it back.',
 } as const
 

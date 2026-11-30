@@ -21,7 +21,7 @@ export function RemoteDevicesPanel({ call, snapshot }: { call: Call; snapshot: C
     <>
       <h4>Phones and other cameras</h4>
       {connection.devices.length === 0 && (
-        <p className="hint">Use Add phone to send a phone or tablet&rsquo;s camera to the call.</p>
+        <p className="hint">Use Add camera to add a phone or tablet&rsquo;s camera to the room.</p>
       )}
       <ul className="remote-devices">
         {mine.map((device) => (
@@ -53,9 +53,9 @@ export function PairingDialog({ call, pairing }: { call: Call; pairing: { token:
   if (!url || !qr) return null
   return (
     <div className="qr-overlay" onClick={call.clearDeviceToken}>
-      <div className="qr-card" role="dialog" aria-label="Add a phone" onClick={(e) => e.stopPropagation()}>
-        <h3>Add a phone</h3>
-        <p className="hint">Scan with the phone&rsquo;s camera. Its camera and microphone join the call as yours.</p>
+      <div className="qr-card" role="dialog" aria-label="Add a camera" onClick={(e) => e.stopPropagation()}>
+        <h3>Add a camera</h3>
+        <p className="hint">Scan with the phone&rsquo;s camera. Its camera and microphone join the room as yours.</p>
         {/* uqr output is self-generated SVG markup, not remote content. */}
         <div className="qr-svg" dangerouslySetInnerHTML={{ __html: qr }} />
         <p className="hint">
