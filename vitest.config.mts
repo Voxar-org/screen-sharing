@@ -1,3 +1,4 @@
+import { createServer } from 'node:net'
 import { cpus } from 'node:os'
 import { defineConfig } from 'vitest/config'
 import { playwright } from '@vitest/browser-playwright'
@@ -7,7 +8,28 @@ import { playwright } from '@vitest/browser-playwright'
 const resolve = { conditions: ['source', 'module', 'browser', 'development|production'] }
 const ssr = { resolve: { conditions: ['source', 'node', 'import'] } }
 
-export default defineConfig({
+/** A port nothing is listening on: bind, read, release. Nothing is pinned, so
+ *  two checkouts can run the suite at once (the gap between release and the
+ *  server's bind is closed loudly by EADDRINUSE, never by stealing a port). */
+async function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const probe = createServer()
+    probe.unref()
+    probe.on('error', reject)
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address()
+      if (address === null || typeof address === 'string') return reject(new Error('no port'))
+      probe.close(() => resolve(address.port))
+    })
+  })
+}
+
+export default defineConfig(async () => {
+  // Chosen here because the proxy below needs it and globalSetup runs later.
+  const port = Number(process.env.SS_TEST_SERVER_PORT) || (await freePort())
+  process.env.SS_TEST_SERVER_PORT = String(port)
+  const target = `http://127.0.0.1:${port}`
+  return {
   test: {
     projects: [
       {
@@ -31,8 +53,17 @@ export default defineConfig({
       },
       {
         resolve,
+        // The page talks to its own origin, as the client app does in dev; the
+        // proxy carries it to the real signaling server.
+        server: {
+          proxy: {
+            '/dev-token': target,
+            '/ws': { target: target.replace('http', 'ws'), ws: true },
+          },
+        },
         test: {
           name: 'browser',
+          globalSetup: ['test/globalSetup.ts'],
           sequence: { groupOrder: 1 },
           include: ['lib/test/browser/**/*.test.ts', 'client/test/browser/**/*.test.tsx'],
           browser: {
@@ -52,4 +83,5 @@ export default defineConfig({
       },
     ],
   },
+}
 })
