@@ -1,0 +1,911 @@
+* {
+  box-sizing: border-box;
+}
+
+html {
+  /* No pull-to-refresh, no overscroll history-navigation, no rubber-band
+     into browser chrome (spec "Input & devices"). */
+  overscroll-behavior: none;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, sans-serif;
+  background: #17130f;
+  color: #e8ddc8;
+  min-height: 100vh;
+  overscroll-behavior: none;
+  /* Panning/scrolling allowed, but no pinch or double-tap page zoom. */
+  touch-action: pan-x pan-y;
+}
+
+.card {
+  background: #221c15;
+  border: 1px solid #3a3128;
+  border-radius: 12px;
+  padding: 24px;
+  width: 320px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0 auto;
+}
+
+.card h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.card code {
+  color: #d9b45b;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.9rem;
+}
+
+input {
+  background: #17130f;
+  border: 1px solid #4a3f32;
+  border-radius: 6px;
+  color: #e8ddc8;
+  padding: 8px 10px;
+  font-size: 1rem;
+}
+
+button {
+  background: #7a5f34;
+  border: none;
+  border-radius: 6px;
+  color: #fff;
+  padding: 9px 14px;
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+
+button:hover {
+  background: #8f7140;
+}
+
+button.ghost {
+  background: transparent;
+  border: 1px solid #4a3f32;
+  color: #a89878;
+  padding: 3px 8px;
+  font-size: 0.75rem;
+  margin-left: 10px;
+}
+
+.hint {
+  color: #8b7c62;
+  font-size: 0.8rem;
+}
+
+.error {
+  color: #e06c55;
+}
+
+.center-note {
+  display: grid;
+  place-items: center;
+  height: 100vh;
+  font-size: 1.1rem;
+}
+
+/* Shown while the socket auto-reconnects: the call stays visible and
+   usable-looking underneath instead of a dead error screen. */
+.reconnect-banner {
+  background: #5b3b16;
+  border-bottom: 1px solid #d9b45b;
+  color: #ffe9b3;
+  padding: 8px 16px;
+  font-size: 0.9rem;
+  text-align: center;
+}
+
+/* The topbar's height is FIXED by construction: one tools row (constant
+   height, overflowing sideways into a scroll, never wrapping) plus one
+   single-line hint row (ellipsized). Tool switches change the hint text and
+   the toolbar's buttons, and none of that may resize the map pane — a
+   moving canvas puts taps in the wrong cell (QA findings). */
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  padding: 6px 12px;
+  background: #221c15;
+  border-bottom: 1px solid #3a3128;
+}
+
+/* Touch-target floor for the topbar's own small controls. */
+.topbar .ghost {
+  min-height: 40px;
+  touch-action: manipulation;
+}
+
+/* Portrait tablets: tighten the topbar so play mode's full quick palette
+   stays on-screen without scrolling even the strip (targets stay >=40px
+   tall — only horizontal padding shrinks). */
+@media (max-width: 900px) {
+  .topbar {
+    gap: 2px 8px;
+    padding: 6px 8px;
+  }
+}
+
+/* The hint occupies a FIXED number of lines under the tools row (one on
+   desktop, two under 900px) — longer texts truncate instead of wrapping the
+   topbar taller. */
+.topbar .hint {
+  flex-basis: 100%;
+  min-width: 0;
+  height: 1.1rem;
+  line-height: 1.1rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Two wrapped lines instead of an ellipsis below 900px: several hints' tail
+   instructions (level ▲▼, portal removal) exist nowhere else, and at tablet
+   widths one line silently dropped them (QA finding). The height stays FIXED
+   at two lines, so tool switches still never resize the map. (After the base
+   rule: same specificity, source order decides.) */
+@media (max-width: 900px) {
+  .topbar .hint {
+    height: 2.2rem;
+    white-space: normal;
+  }
+}
+
+.dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+}
+
+.device-picker {
+  margin-top: 10px;
+  font-size: 0.8rem;
+  color: #8b7c62;
+}
+
+.device-picker select {
+  width: 100%;
+  background: #17130f;
+  border: 1px solid #4a3f32;
+  border-radius: 6px;
+  color: #e8ddc8;
+  padding: 5px 6px;
+  margin-top: 3px;
+}
+
+.loop-test {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+}
+
+.loop-test button {
+  margin-left: 0;
+}
+
+.camera-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.camera-toggle {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+  font-size: 0.85rem;
+  cursor: pointer;
+  /* WCAG 2.2 SC 2.5.8 (AA), the same floor .tile-resize was raised to: the row
+     came out 22px at a phone viewport, two under. The whole row toggles the
+     camera, so the row is the target a finger has to hit (#159). */
+  min-height: 24px;
+}
+
+.camera-toggle input {
+  margin: 0;
+  /* The box is part of the row, not a second control beside it — clicking
+     either does the same thing. Its default `cursor: default` said otherwise:
+     it drew an arrow over a clickable row, and made a 13x13 box read as its
+     own 13x13 target. Inheriting the row's cursor is what makes both true. */
+  cursor: inherit;
+}
+
+.video-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.tile {
+  position: absolute;
+  pointer-events: auto;
+  background: #000;
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.tile video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #000;
+  pointer-events: none; /* the tile handles all pointer interaction */
+}
+
+/* Long-press (or grip/Alt) puts one video in feed-editing mode. */
+.tile.feed-editing {
+  outline: 2px solid #d9b45b;
+  outline-offset: -2px;
+}
+
+/* Shown while the player speaks — no hover anywhere. */
+/* Who this feed belongs to. It rides the speaking state, which is held open
+   through the pauses in speech (see SpeakingGate) and cross-faded here, so
+   the badge never blinks mid-sentence. */
+.tile-name {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.55);
+  outline: 1px solid transparent;
+  pointer-events: none;
+  opacity: 0;
+  transition:
+    opacity 0.25s ease,
+    outline-color 0.25s ease;
+}
+
+/* #83: the one piece of tile chrome that is always visible. Everything else
+   here fades in on hover or on speech; a warning nobody can see without
+   pointing at it is not a warning, and on a tablet there is no pointing. */
+.tile-health {
+  position: absolute;
+  top: 6px;
+  /* Right, not left: `.tile-grip` owns the top-left 24x24 and this sat on top
+     of it. `pointer-events: none` meant the handle still worked, so the tests
+     were green and the drag was fine — what broke was finding the handle,
+     which is the half of "covering elements hindering use on a small screen"
+     (#93) that making the badge smaller did not fix. Bottom-right belongs to
+     `.tile-resize`, so top-right is the corner nothing else claims. */
+  right: 6px;
+  display: flex;
+  align-items: center;
+  /* A badge, not a banner (#93). Square-ish and small: the text version was a
+     pill wide enough to sit over the controls on a phone. */
+  justify-content: center;
+  min-width: 20px;
+  padding: 2px 4px;
+  border-radius: 5px;
+  font-size: 12px;
+  line-height: 1;
+  font-weight: 600;
+  color: #1a1410;
+  background: #d98b3a;
+  pointer-events: none;
+}
+
+/* The table-wide line: faults that are not about one tile — your upload, your
+   connection, or an honest "cannot tell". Sits above the tiles, out of the way
+   of the grips at their corners. */
+.video-verdict {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(520px, 90%);
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: center;
+  color: #f2e6cf;
+  background: rgba(40, 28, 16, 0.92);
+  border: 1px solid #d98b3a;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.tile-name.speaking {
+  opacity: 1;
+  outline-color: rgba(159, 232, 112, 0.6);
+}
+
+/* Pointing at a video names it too, without waiting for anyone to talk. */
+.video-layer.precise-active .tile.hot .tile-name {
+  opacity: 1;
+}
+
+/* Always-visible handle for moving one video out of its group; touch-sized. */
+.tile-grip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  color: rgba(232, 221, 200, 0.85);
+  background: rgba(0, 0, 0, 0.35);
+  border-bottom-right-radius: 8px;
+  cursor: grab;
+  touch-action: none;
+}
+
+/* Backdrops of multi-tile windows; the container's opacity is driven by the
+   user setting (idle) and forced solid while dragging. */
+.plate-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* The backdrop fades to the user's idle setting through its own colours, not
+   layer opacity — the window's resize handle lives inside it and must stay
+   solid and grabbable even when the plate itself is invisible. */
+.cluster-plate {
+  position: absolute;
+  background: rgba(34, 28, 21, var(--plate-alpha, 0));
+  border: 1px solid rgba(74, 63, 50, var(--plate-alpha, 0));
+  border-radius: 12px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, calc(0.5 * var(--plate-alpha, 0)));
+  pointer-events: none;
+  transition:
+    background-color 0.15s,
+    border-color 0.15s;
+}
+
+/* --- Window & video chrome ------------------------------------------------
+   One rule decides what is on screen: chrome belongs to whatever the pointer
+   is on. Hovering a video reveals ITS WINDOW's resize grip, drawn as a corner
+   bracket continuing the window frame. Holding Alt hands the pointer to that
+   one video instead, which then shows its own grips while the window's steps
+   back. Nothing is shown at rest, and nothing is shown for windows you are
+   not pointing at. Touch has no hover, so it uses gestures instead: pinch to
+   resize, long-press to edit one video. */
+
+/* Chrome floats above the videos: a grip drawn on the plate itself would sit
+   behind the very videos it resizes. */
+.window-chrome-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+.plate-resize {
+  position: absolute;
+  width: 30px;
+  height: 30px;
+  /* Its bottom-right corner is the window's bottom-right corner. */
+  margin: -30px 0 0 -30px;
+  pointer-events: auto;
+  cursor: nwse-resize;
+  touch-action: none;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+/* Touch never sees this grip: two fingers pinch-resize the window. */
+.video-layer:not(.precise-active) .plate-resize {
+  display: none;
+}
+
+.plate-resize.hot,
+.plate-resize:hover,
+.plate-resize.grabbing {
+  opacity: 1;
+}
+
+/* The mark itself: a bracket that traces the window's rounded corner. */
+.plate-resize::after,
+.tile-resize::after {
+  content: '';
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 14px;
+  height: 14px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  border-bottom-right-radius: 7px;
+}
+
+.plate-resize {
+  color: #d9b45b;
+}
+
+.tile-resize {
+  color: rgba(232, 221, 200, 0.9);
+}
+
+/* Per-video grips: only on the video under the pointer, and only when asked
+   for — Alt on a precise pointer, or long-press feed editing on touch. A
+   video that is a window of one needs no Alt: its grip IS the window's. */
+.tile-resize,
+.tile-grip {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.video-layer.precise-active .tile.solo.hot .tile-resize,
+.video-layer.precise-active.feed-mode .tile.hot .tile-resize,
+.video-layer.precise-active.feed-mode .tile.hot .tile-grip,
+.tile.feed-editing .tile-resize,
+.tile.feed-editing .tile-grip {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.feed-label {
+  font-size: 0.72rem;
+  color: #e8ddc8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tile-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  /* 24, not 22: WCAG 2.2 SC 2.5.8 (AA) puts the floor at 24x24 CSS px, and this
+     was the only control in the app below it (e2e/targetSize.e2e.ts). The glyph
+     drawn inside is unchanged — this is the hit area, and it costs two pixels
+     of a corner that is already transparent on one diagonal. */
+  width: 24px;
+  height: 24px;
+  cursor: nwse-resize;
+  touch-action: none;
+  background: linear-gradient(135deg, transparent 50%, #5a4c3a 50%);
+  border-bottom-right-radius: 8px;
+}
+
+.lag-panel {
+  margin-bottom: 14px;
+  font-size: 0.85rem;
+}
+
+.lag-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.lag-head button {
+  margin-left: auto;
+}
+
+.lag-head button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.lag-stats {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 2px 12px;
+  margin: 0;
+  padding-left: 20px;
+}
+
+.lag-stats dt {
+  color: #8b7c62;
+}
+
+.lag-stats dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Remote camera devices --- */
+
+.remote-devices {
+  list-style: none;
+  margin: 8px 0 14px;
+  padding: 0;
+  font-size: 0.85rem;
+}
+
+.remote-device {
+  margin-top: 8px;
+}
+
+.remote-device-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.remote-device-head button {
+  margin-left: auto;
+}
+
+.remote-device .dot.online {
+  background: #6fbf4f;
+}
+
+.remote-device .dot.offline {
+  background: #5a4c3a;
+}
+
+.remote-device-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  padding-left: 20px;
+}
+
+.remote-device-controls button {
+  min-height: 44px;
+}
+
+.qr-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(10, 8, 5, 0.75);
+}
+
+.qr-card {
+  background: #221c15;
+  border: 1px solid #3a3227;
+  border-radius: 12px;
+  padding: 20px 24px;
+  max-width: 340px;
+  text-align: center;
+}
+
+.qr-card code {
+  word-break: break-all;
+  font-size: 0.75rem;
+}
+
+.qr-svg {
+  background: #fff;
+  border-radius: 8px;
+  padding: 8px;
+  margin: 12px auto;
+  width: 220px;
+}
+
+.qr-svg svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.device-page {
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.device-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+/* One colour per link state. dndtable's copy of these rules was split by a
+   global edit that inserted the .dot-away block into each selector, leaving
+   bare `.dot` rules that recoloured every dot on the page (the last one, red,
+   won). Restored to what the selectors say. */
+.device-status .dot {
+  background: #5a4c3a;
+}
+
+.device-status-online .dot {
+  background: #6fbf4f;
+}
+
+.device-status-reconnecting .dot,
+.device-status-connecting .dot {
+  background: #d8a23a;
+}
+
+.device-status-rejected .dot,
+.device-status-incompatible .dot,
+.device-status-displaced .dot {
+  background: #c05040;
+}
+
+.device-preview {
+  background: #000;
+  border-radius: 10px;
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+}
+
+.device-preview video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.device-preview-off {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: #8b7c62;
+}
+
+.device-controls {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.device-controls button {
+  min-height: 52px;
+  font-size: 1rem;
+}
+
+.device-toggled-off {
+  background: #574434;
+  outline: 2px solid #c05040;
+}
+
+.device-slider {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.85rem;
+}
+
+.device-slider input[type='range'] {
+  touch-action: none;
+}
+
+/* --- Grouped, foldable device settings --- */
+
+.settings-disclosure {
+  border-top: 1px solid #3a3227;
+  margin-top: 8px;
+}
+
+.settings-disclosure > summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: #b6a487;
+  font-size: 0.85rem;
+  list-style: none;
+  user-select: none;
+}
+
+.settings-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.settings-disclosure > summary::before {
+  content: '▸';
+  transition: transform 0.12s ease;
+}
+
+.settings-disclosure[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.settings-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 0 12px;
+}
+
+.settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-group h4 {
+  margin: 0;
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #8b7c62;
+}
+
+.settings-group select,
+.settings-group input[type='range'] {
+  min-height: 34px;
+}
+
+.settings-group button.ghost {
+  margin-left: 0;
+  min-height: 34px;
+}
+
+/* --- Topbar quick controls & the settings panel ---------------------------
+   The table's knobs used to live in the sidebar, competing with the party,
+   the character and the rooms. They live here now: mute stays out (needed
+   mid-sentence), everything else is one gear away and grouped by what it
+   affects. */
+
+.topbar-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mute-toggle {
+  min-height: 40px;
+  min-width: 84px;
+}
+
+.mute-toggle.muted {
+  background: #574434;
+  outline: 2px solid #c05040;
+}
+
+.mute-toggle:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.settings-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 20000;
+  background: rgba(10, 8, 5, 0.55);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.settings-panel {
+  width: min(420px, 100vw);
+  height: 100%;
+  overflow-y: auto;
+  background: #221c15;
+  border-left: 1px solid #3a3128;
+  padding: 16px 20px 40px;
+  box-shadow: -12px 0 32px rgba(0, 0, 0, 0.5);
+}
+
+.settings-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  position: sticky;
+  top: 0;
+  background: #221c15;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #3a3128;
+}
+
+.settings-panel-head h2 {
+  margin: 0;
+  font-size: 1rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #d9b45b;
+}
+
+.settings-panel-head button {
+  margin-left: 0;
+  min-height: 40px;
+}
+
+/* The panel's sections read as one list of groups, each with a quiet title. */
+.settings-panel .settings-body {
+  gap: 22px;
+  padding-top: 14px;
+}
+
+.settings-panel .settings-group > h3 {
+  margin: 0;
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #8b7c62;
+}
+
+.settings-panel .device-picker {
+  margin-top: 0;
+}
+
+/* --- the call page ------------------------------------------------------ */
+
+.call-layout {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+.room-name {
+  white-space: nowrap;
+}
+
+.members {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  flex: 1;
+  min-width: 0;
+}
+
+.members li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  transition: border-color 120ms;
+}
+
+/* Held through the pauses between words by the speaking gate, so this does
+   not blink several times a sentence. */
+.members li.speaking {
+  border-color: #6fbf73;
+}
+
+/* The tiles' coordinate space: absolute tiles are placed inside it. */
+.stage {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+}
+
+.stage-hint {
+  position: absolute;
+  top: 40%;
+  width: 100%;
+  text-align: center;
+}
+
+.join-card label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
