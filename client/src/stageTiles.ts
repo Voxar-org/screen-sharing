@@ -1,4 +1,4 @@
-import type { MediaSnapshot } from '@screen-sharing/lib'
+import type { CallVideo } from '@screen-sharing/lib'
 import type { Peer, RemoteDevice } from '@screen-sharing/protocol'
 import { colorFor, displayName, feedOwner } from './feedViews.js'
 
@@ -14,8 +14,9 @@ export interface StageTile {
   peerId: string | null
   /** The sender's feed id; null for a person tile. */
   feedId: string | null
-  /** The video, or null for a person tile (drawn as their initial). */
-  stream: MediaStream | null
+  /** The call's element for this camera, or null for a person tile (drawn as
+   *  their initial). */
+  video: HTMLVideoElement | null
   self: boolean
 }
 
@@ -30,7 +31,7 @@ export function stageTiles(
   selfId: string | null,
   peers: readonly Peer[],
   devices: readonly RemoteDevice[],
-  media: MediaSnapshot,
+  videos: readonly CallVideo[],
 ): StageTile[] {
   const ordered = [
     ...peers.filter((peer) => peer.id === selfId),
@@ -38,7 +39,7 @@ export function stageTiles(
   ]
   const tiles: StageTile[] = []
   const placedDevices = new Set<string>()
-  const remoteOf = (peerId: string) => media.remoteFeeds.filter((feed) => feed.peerId === peerId)
+  const remoteOf = (peerId: string) => videos.filter((v) => v.peerId === peerId)
   const deviceTiles = (ownerId: string | null) => {
     for (const device of devices) {
       if (ownerId !== null ? device.ownerId !== ownerId : placedDevices.has(device.id)) continue
@@ -53,7 +54,7 @@ export function stageTiles(
           speakingId: device.id,
           peerId: device.id,
           feedId: feed.feedId,
-          stream: feed.stream,
+          video: feed.video,
           self: false,
         })
       }
@@ -64,9 +65,7 @@ export function stageTiles(
     const self = peer.id === selfId
     const title = displayName(peer)
     const color = colorFor(peer.id)
-    const feeds = self
-      ? media.localFeeds.map((feed) => ({ feedId: feed.feedId, stream: feed.stream }))
-      : remoteOf(peer.id)
+    const feeds = self ? videos.filter((v) => v.peerId === null) : remoteOf(peer.id)
     if (feeds.length === 0) {
       tiles.push({
         key: `${peer.id}/person`,
@@ -75,7 +74,7 @@ export function stageTiles(
         speakingId: peer.id,
         peerId: self ? null : peer.id,
         feedId: null,
-        stream: null,
+        video: null,
         self,
       })
     }
@@ -87,7 +86,7 @@ export function stageTiles(
         speakingId: peer.id,
         peerId: self ? null : peer.id,
         feedId: feed.feedId,
-        stream: feed.stream,
+        video: feed.video,
         self,
       })
     }

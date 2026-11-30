@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { IDLE_MEDIA, type MediaSnapshot } from '@screen-sharing/lib'
+import type { CallVideo } from '@screen-sharing/lib'
 import type { Peer, RemoteDevice } from '@screen-sharing/protocol'
 import { fitGrid, stageTiles } from '../src/stageTiles.js'
 
@@ -7,18 +7,23 @@ import { fitGrid, stageTiles } from '../src/stageTiles.js'
 // cameras, or themselves when they have none — and a grid that gives those
 // tiles as much of the screen as it has.
 
-const stream = {} as MediaStream
+/** A camera as the call hands it over; the element itself is never touched here. */
+const video = (peerId: string | null, feedId: string): CallVideo => ({
+  key: `${peerId ?? 'self'}/${feedId}`,
+  peerId,
+  feedId,
+  name: '',
+  label: '',
+  video: {} as HTMLVideoElement,
+})
 const peers: Peer[] = [{ id: 'ann', name: 'Ann' }, { id: 'bob', name: 'Bob' }, { id: 'cy' }]
 const phone: RemoteDevice = { id: 'device:1', ownerId: 'bob', label: 'iPhone', online: true }
 
-function media(patch: Partial<MediaSnapshot>): MediaSnapshot {
-  return { ...IDLE_MEDIA, ...patch }
-}
 
 describe('the tiles on stage', () => {
   test('everyone has one, cameras or not: you first, then the room in order', () => {
-    const tiles = stageTiles('ann', peers, [], media({}))
-    expect(tiles.map((t) => [t.key, t.title, t.stream])).toEqual([
+    const tiles = stageTiles('ann', peers, [], [])
+    expect(tiles.map((t) => [t.key, t.title, t.video])).toEqual([
       ['ann/person', 'Ann', null],
       ['bob/person', 'Bob', null],
       ['cy/person', 'cy', null],
@@ -32,13 +37,7 @@ describe('the tiles on stage', () => {
       'ann',
       peers,
       [phone],
-      media({
-        localFeeds: [{ feedId: 'f1', deviceId: 'd1', label: 'FaceTime', stream }],
-        remoteFeeds: [
-          { peerId: 'device:1', mid: '0', feedId: 'p1', label: 'Back', stream },
-          { peerId: 'bob', mid: '1', feedId: 'b1', label: 'Webcam', stream },
-        ],
-      }),
+      [video(null, 'f1'), video('device:1', 'p1'), video('bob', 'b1')],
     )
     expect(tiles.map((t) => [t.key, t.title, t.peerId, t.speakingId])).toEqual([
       ['ann/f1', 'Ann', null, 'ann'],
@@ -53,7 +52,7 @@ describe('the tiles on stage', () => {
       'ann',
       peers,
       [phone],
-      media({ remoteFeeds: [{ peerId: 'device:1', mid: '0', feedId: 'p1', label: 'Back', stream }] }),
+      [video('device:1', 'p1')],
     )
     expect(tiles.map((t) => t.key)).toEqual(['ann/person', 'bob/person', 'device:1/p1', 'cy/person'])
   })
@@ -64,12 +63,7 @@ describe('the tiles on stage', () => {
       'ann',
       [peers[0]],
       [orphan],
-      media({
-        remoteFeeds: [
-          { peerId: 'zed', mid: '0', feedId: 'z', label: 'x', stream },
-          { peerId: 'device:2', mid: '1', feedId: 't', label: 'x', stream },
-        ],
-      }),
+      [video('zed', 'z'), video('device:2', 't')],
     )
     expect(tiles.map((t) => t.key)).toEqual(['ann/person', 'device:2/t'])
   })

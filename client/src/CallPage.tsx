@@ -90,10 +90,6 @@ export function CallPage({
     setTimeout(() => setShared(null), 2000)
   }
   const closeSettings = useCallback(() => setSettingsOpen(false), [])
-  const reportViewSize = useCallback(
-    (peerId: string, feedId: string, width: number) => call?.reportViewSize(peerId, feedId, width),
-    [call],
-  )
 
   if (connection.status === 'error') {
     return (
@@ -152,7 +148,7 @@ export function CallPage({
           peers={connection.peers}
           devices={connection.devices}
           media={media}
-          reportViewSize={reportViewSize}
+          videos={snapshot.videos}
         />
       </main>
       <footer className="controls">

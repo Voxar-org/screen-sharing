@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { POOR_SUSTAIN_MS, classifyVideo, isPoorVideo, sustainedPoor, type MediaSnapshot } from '@screen-sharing/lib'
+import { POOR_SUSTAIN_MS, classifyVideo, isPoorVideo, sustainedPoor, type CallVideo, type MediaSnapshot } from '@screen-sharing/lib'
 import type { Peer, RemoteDevice } from '@screen-sharing/protocol'
 import { feedOwner } from './feedViews.js'
 import { fitGrid, stageTiles, type StageTile } from './stageTiles.js'
@@ -11,7 +11,8 @@ interface Props {
   peers: readonly Peer[]
   devices: readonly RemoteDevice[]
   media: MediaSnapshot
-  reportViewSize: (peerId: string, feedId: string, width: number) => void
+  /** The call's video elements: the page only places them. */
+  videos: readonly CallVideo[]
   /** How long trouble must last before a tile badges it. Injected so tests can
    *  neutralise the wait — the timing itself is covered in
    *  `lib/test/videoHealth.test.ts`, where it needs no browser. */
@@ -37,8 +38,8 @@ function useSize(ref: React.RefObject<HTMLElement | null>): { width: number; hei
  * tiles largest. Clicking a tile spotlights it: it takes the stage and the rest
  * line up beneath it.
  */
-export function Stage({ selfId, peers, devices, media, reportViewSize, settleMs = POOR_SUSTAIN_MS }: Props) {
-  const tiles = stageTiles(selfId, peers, devices, media)
+export function Stage({ selfId, peers, devices, media, videos, settleMs = POOR_SUSTAIN_MS }: Props) {
+  const tiles = stageTiles(selfId, peers, devices, videos)
   const stageRef = useRef<HTMLDivElement>(null)
   const { width, height } = useSize(stageRef)
   const [spotKey, setSpotKey] = useState<string | null>(null)
@@ -91,7 +92,6 @@ export function Stage({ selfId, peers, devices, media, reportViewSize, settleMs 
       speaking={media.speaking.has(tile.speakingId)}
       spotlit={spotlit}
       problem={reasonFor(tile)}
-      reportViewSize={reportViewSize}
       onClick={() => setSpotKey(spotlit ? null : tile.key)}
     />
   )
@@ -123,7 +123,6 @@ function TileView({
   speaking,
   spotlit,
   problem,
-  reportViewSize,
   onClick,
 }: {
   tile: StageTile
@@ -132,54 +131,27 @@ function TileView({
   speaking: boolean
   spotlit: boolean
   problem: string | null
-  reportViewSize: (peerId: string, feedId: string, width: number) => void
   onClick: () => void
 }) {
-  const rootRef = useRef<HTMLButtonElement>(null)
-
-  // Tell the sender how large we draw its feed, so it can send no larger.
+  // The call's own element, moved in rather than copied: it keeps playing, and
+  // it reports how large it is drawn to the person sending it.
+  const holder = useRef<HTMLSpanElement>(null)
   useEffect(() => {
-    const el = rootRef.current
-    const { peerId, feedId } = tile
-    // Keyed on the ids, not the tile object, which is new every render.
-    if (!el || peerId === null || feedId === null) return
-    let timer: ReturnType<typeof setTimeout> | null = null
-    const report = () => {
-      const drawn = Math.round(el.clientWidth * (window.devicePixelRatio || 1))
-      if (drawn > 0) reportViewSize(peerId, feedId, drawn)
-    }
-    const observer = new ResizeObserver(() => {
-      if (timer) clearTimeout(timer)
-      timer = setTimeout(report, 300) // settle before renegotiating bitrate
-    })
-    observer.observe(el)
-    report()
-    return () => {
-      observer.disconnect()
-      if (timer) clearTimeout(timer)
-    }
-  }, [tile.peerId, tile.feedId, reportViewSize])
+    const el = holder.current
+    if (el && tile.video && tile.video.parentElement !== el) el.append(tile.video)
+  }, [tile.video])
 
   const classes = ['stage-tile', speaking ? 'speaking' : '', spotlit ? 'spotlit' : '', tile.self ? 'self' : '']
   return (
     <button
-      ref={rootRef}
       className={classes.filter(Boolean).join(' ')}
       style={{ width, height, '--person': tile.color } as React.CSSProperties}
       onClick={onClick}
       aria-label={`${tile.title}${tile.self ? ' (you)' : ''}${spotlit ? ', spotlit' : ''}`}
       title={spotlit ? 'Back to everyone' : 'Spotlight'}
     >
-      {tile.stream ? (
-        <video
-          autoPlay
-          playsInline
-          // Voices play through the call's own audio elements, never here.
-          muted
-          ref={(el) => {
-            if (el && el.srcObject !== tile.stream) el.srcObject = tile.stream
-          }}
-        />
+      {tile.video ? (
+        <span className="tile-video" ref={holder} />
       ) : (
         <span className="avatar" aria-hidden="true">
           {(tile.title.trim()[0] ?? '?').toUpperCase()}

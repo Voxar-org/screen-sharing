@@ -1,3 +1,4 @@
+import { nameOf } from '@screen-sharing/lib'
 import type { Peer, RemoteDevice } from '@screen-sharing/protocol'
 
 export interface FeedOwner {
@@ -24,13 +25,11 @@ export function colorFor(id: string): string {
 /** Resolve who a media peer is on screen: a peer, or a peer's paired device.
     Null means the peer already left and the feed is on its way out. */
 export function feedOwner(peerId: string, peers: readonly Peer[], devices: readonly RemoteDevice[]): FeedOwner | null {
-  const peer = peers.find((p) => p.id === peerId)
-  if (peer) return { title: displayName(peer), color: colorFor(peer.id), speakingId: peerId }
   const device = devices.find((d) => d.id === peerId)
-  if (!device) return null
-  const owner = peers.find((p) => p.id === device.ownerId)
+  const owner = peers.find((p) => p.id === (device ? device.ownerId : peerId))
+  if (!device && !owner) return null
   return {
-    title: owner ? `${displayName(owner)} · ${device.label}` : device.label,
+    title: nameOf(peerId, peers, devices),
     color: owner ? colorFor(owner.id) : '#888888',
     speakingId: peerId,
   }

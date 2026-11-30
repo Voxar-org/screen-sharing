@@ -1,6 +1,6 @@
 import { render } from 'vitest-browser-react'
 import { describe, expect, test } from 'vitest'
-import type { MediaSnapshot, VideoHealth } from '@screen-sharing/lib'
+import type { CallVideo, MediaSnapshot, VideoHealth } from '@screen-sharing/lib'
 import type { Peer } from '@screen-sharing/protocol'
 import { Stage } from '../../src/Stage.js'
 import { makeMedia } from './fixtures.js'
@@ -16,17 +16,19 @@ const peers: Peer[] = [{ id: 'p1', name: 'Tester' }, { id: 'ana', name: 'Ana' },
 /** A stream of the kind a peer would send. */
 const remoteStream = () => makeMedia(1).localFeeds[0].stream
 
-async function mount(media: MediaSnapshot, reports: Array<[string, string, number]> = []) {
+/** The call's video elements for these feeds, as `Call` hands them over. */
+function videosOf(media: MediaSnapshot): CallVideo[] {
+  const element = (stream: MediaStream) => Object.assign(document.createElement('video'), { srcObject: stream, muted: true, autoplay: true })
+  return [
+    ...media.localFeeds.map((f) => ({ key: `self/${f.feedId}`, peerId: null, feedId: f.feedId, name: '', label: f.label, video: element(f.stream) })),
+    ...media.remoteFeeds.map((f) => ({ key: `${f.peerId}/${f.feedId}`, peerId: f.peerId, feedId: f.feedId, name: '', label: f.label, video: element(f.stream) })),
+  ]
+}
+
+async function mount(media: MediaSnapshot) {
   const screen = await render(
     <div style={{ width: 800, height: 600, display: 'flex' }}>
-      <Stage
-        selfId="p1"
-        peers={peers}
-        devices={[]}
-        media={media}
-        reportViewSize={(peerId, feedId, width) => reports.push([peerId, feedId, width])}
-        settleMs={0}
-      />
+      <Stage selfId="p1" peers={peers} devices={[]} media={media} videos={videosOf(media)} settleMs={0} />
     </div>,
   )
   return screen
@@ -76,15 +78,6 @@ describe('the screen goes to the video', () => {
     for (const other of tiles(screen).filter((tile) => tile !== ana())) expect(widthOf(other)).toBeLessThan(widthOf(ana()) / 3)
     ana().click()
     await expect.poll(() => Math.round(widthOf(ana()))).toBe(396)
-  })
-
-  test('the sender is told how wide its video is drawn here, so it can send no larger', async () => {
-    const media = makeMedia(0)
-    media.remoteFeeds = [{ peerId: 'ana', mid: '0', feedId: 'ana-cam', label: 'Camera', stream: remoteStream() }]
-    const reports: Array<[string, string, number]> = []
-    await mount(media, reports)
-    await expect.poll(() => reports.at(-1)?.slice(0, 2)).toEqual(['ana', 'ana-cam'])
-    expect(reports.at(-1)![2]).toBeGreaterThan(300)
   })
 })
 

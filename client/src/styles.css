@@ -323,6 +323,11 @@ label {
   box-shadow: inset 0 0 0 3px var(--ok);
 }
 
+.tile-video {
+  position: absolute;
+  inset: 0;
+}
+
 .stage-tile video {
   position: absolute;
   inset: 0;
