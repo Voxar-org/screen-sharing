@@ -22,8 +22,20 @@ export {
   type RtcHandler,
   type SignalingClientOptions,
   type SignalingSnapshot,
-  type SocketLike,
 } from './signalingClient.js'
+export { browserSocket, type SocketLike } from './socket.js'
 export { AudioPlayback } from './audioPlayback.js'
 export { Call, type CallOptions, type CallSnapshot } from './call.js'
 export { IDLE_MEDIA } from './mediaSession.js'
+export {
+  DEFAULT_DEVICE_SETTINGS,
+  RESOLUTIONS,
+  type CameraOption,
+  type DeviceCaps,
+  type DeviceSettings,
+  type DeviceStatus,
+  type ResolutionKey,
+  type ZoomRange,
+} from './deviceControl.js'
+export { type LinkState } from './deviceLink.js'
+export { DeviceSession, type DeviceSessionOptions, type DeviceSnapshot } from './deviceSession.js'

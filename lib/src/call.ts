@@ -1,5 +1,6 @@
 import type { IceServerConfig } from '@screen-sharing/protocol'
 import { AudioPlayback } from './audioPlayback.js'
+import { parseDeviceStatus, type DeviceSettings, type DeviceStatus } from './deviceControl.js'
 import { mediaSessionKey, shouldReconcile } from './mediaLifecycle.js'
 import { IDLE_MEDIA, MediaSession, type MediaSessionDeps, type MediaSnapshot } from './mediaSession.js'
 import { MediaSettings } from './mediaSettings.js'
@@ -72,6 +73,9 @@ export interface CallOptions extends SignalingClientOptions {
 export interface CallSnapshot {
   connection: SignalingSnapshot
   media: MediaSnapshot
+  /** What each of OUR paired devices last reported: its settings and what it
+   *  can do. Absent until the device answers. */
+  deviceStatus: ReadonlyMap<string, DeviceStatus>
 }
 
 export class Call {
@@ -94,12 +98,16 @@ export class Call {
   private playback: AudioPlayback | null = null
   /** The container the call made for itself, removed again at the end. */
   private ownAudioContainer: HTMLElement | null = null
+  private deviceStatus: ReadonlyMap<string, DeviceStatus> = new Map()
+  /** Our devices seen online, so each is asked for its state once per visit. */
+  private devicesAsked = new Set<string>()
+  private unsubscribeRtc: (() => void) | null = null
 
   constructor(options: CallOptions) {
     this.signaling = options.signaling ?? new SignalingClient(options)
     this.settings = new MediaSettings(options.storage ?? localStorage, options.storagePrefix)
     this.createSession = options.createMediaSession ?? ((deps, settings) => new MediaSession(deps, settings))
-    this.snapshot = { connection: this.signaling.getSnapshot(), media: IDLE_MEDIA }
+    this.snapshot = { connection: this.signaling.getSnapshot(), media: IDLE_MEDIA, deviceStatus: this.deviceStatus }
     this.audioOption = options.audio
   }
 
@@ -121,6 +129,7 @@ export class Call {
       this.playback = new AudioPlayback(container)
     }
     this.unsubscribeSignaling = this.signaling.subscribe(() => this.sync())
+    this.unsubscribeRtc = this.signaling.onRtc((from, data) => this.handleDeviceReport(from, data))
     this.signaling.start()
     this.sync()
   }
@@ -129,6 +138,7 @@ export class Call {
    *  the reconnect grace period, as it would for a reload. */
   stop(): void {
     this.unsubscribeSignaling?.()
+    this.unsubscribeRtc?.()
     this.signaling.stop()
     this.endSession()
     this.endPlayback()
@@ -137,6 +147,7 @@ export class Call {
   /** Leave on purpose: the room is told at once and our devices go with us. */
   leave(): void {
     this.unsubscribeSignaling?.()
+    this.unsubscribeRtc?.()
     this.signaling.leave()
     this.endSession()
     this.endPlayback()
@@ -165,14 +176,25 @@ export class Call {
   requestDevicePairing = (): void => this.signaling.requestDevicePairing()
   revokeDevice = (id: string): void => this.signaling.revokeDevice(id)
   clearDeviceToken = (): void => this.signaling.clearDeviceToken()
+  /** Change one of our paired devices' settings. The device validates the
+   *  patch itself and reports back what it actually applied. */
+  controlDevice = (id: string, patch: Partial<DeviceSettings>): void =>
+    this.signaling.send({ t: 'rtc', to: id, data: { kind: 'dev-ctl', patch } })
 
   // --- internals ---
 
   private publish() {
     const connection = this.signaling.getSnapshot()
     const media = this.session?.getSnapshot() ?? IDLE_MEDIA
-    if (connection === this.snapshot.connection && media === this.snapshot.media) return
-    this.snapshot = { connection, media }
+    const deviceStatus = this.deviceStatus
+    if (
+      connection === this.snapshot.connection &&
+      media === this.snapshot.media &&
+      deviceStatus === this.snapshot.deviceStatus
+    ) {
+      return
+    }
+    this.snapshot = { connection, media, deviceStatus }
     this.playback?.sync(media.remoteStreams, media.outputId)
     for (const listener of this.listeners) listener()
   }
@@ -186,6 +208,37 @@ export class Call {
       if (key !== null && connection.selfId !== null) this.beginSession(connection.selfId, connection)
     }
     this.reconcile()
+    this.trackOwnDevices(connection)
+    this.publish()
+  }
+
+  /** Ask each of our devices that came online for its state — it may have
+   *  been running since before we (re)loaded — and forget devices that went. */
+  private trackOwnDevices(connection: SignalingSnapshot) {
+    const online = new Set(
+      connection.devices
+        .filter((device) => device.ownerId === connection.selfId && device.online)
+        .map((device) => device.id),
+    )
+    for (const id of online) {
+      if (this.devicesAsked.has(id)) continue
+      this.devicesAsked.add(id)
+      this.signaling.send({ t: 'rtc', to: id, data: { kind: 'dev-status-req' } })
+    }
+    for (const id of this.devicesAsked) if (!online.has(id)) this.devicesAsked.delete(id)
+    const present = new Set(connection.devices.map((device) => device.id))
+    if ([...this.deviceStatus.keys()].some((id) => !present.has(id))) {
+      this.deviceStatus = new Map([...this.deviceStatus].filter(([id]) => present.has(id)))
+    }
+  }
+
+  private handleDeviceReport(from: string, data: unknown) {
+    const connection = this.signaling.getSnapshot()
+    const ours = connection.devices.some((device) => device.id === from && device.ownerId === connection.selfId)
+    if (!ours) return
+    const status = parseDeviceStatus(data)
+    if (!status) return
+    this.deviceStatus = new Map(this.deviceStatus).set(from, status)
     this.publish()
   }
 

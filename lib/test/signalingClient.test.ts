@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest'
 import { WIRE_VERSION, type ClientMessage, type ServerPacket } from '@screen-sharing/protocol'
 import { reconnectDelay } from '../src/reconnect.js'
-import { SignalingClient, type SocketLike } from '../src/signalingClient.js'
+import { SignalingClient } from '../src/signalingClient.js'
+import type { SocketLike } from '../src/socket.js'
 
 // The client half of the signaling connection, driven through a scripted
 // socket. What it owes the rest of the lib: a roster it can trust, every rtc
@@ -13,7 +14,7 @@ class FakeSocket implements SocketLike {
   sent: ClientMessage[] = []
   closed = false
   onopen: (() => void) | null = null
-  onmessage: ((ev: { data: unknown }) => void) | null = null
+  onmessage: ((raw: string) => void) | null = null
   onclose: (() => void) | null = null
   constructor(readonly url: string) {}
   send(raw: string) {
@@ -29,7 +30,7 @@ class FakeSocket implements SocketLike {
     this.onopen?.()
   }
   deliver(packet: ServerPacket | Record<string, unknown> | string) {
-    this.onmessage?.({ data: typeof packet === 'string' ? packet : JSON.stringify(packet) })
+    this.onmessage?.(typeof packet === 'string' ? packet : JSON.stringify(packet))
   }
   drop() {
     this.readyState = 3

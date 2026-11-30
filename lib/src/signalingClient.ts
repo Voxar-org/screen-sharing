@@ -11,6 +11,7 @@ import {
 } from '@screen-sharing/protocol'
 import type { ConnectionStatus } from './mediaLifecycle.js'
 import { reconnectDelay, socketTeardown } from './reconnect.js'
+import { browserSocket, type SocketLike } from './socket.js'
 
 /**
  * The signaling connection: one WebSocket to the server, joined with a token
@@ -18,16 +19,6 @@ import { reconnectDelay, socketTeardown } from './reconnect.js'
  * the room. Framework-free — the socket handling of dndtable's `useGame` hook,
  * without the game.
  */
-
-/** The slice of WebSocket the client drives; tests substitute a scripted fake. */
-export interface SocketLike {
-  readonly readyState: number
-  send(raw: string): void
-  close(): void
-  onopen: (() => void) | null
-  onmessage: ((ev: { data: unknown }) => void) | null
-  onclose: (() => void) | null
-}
 
 export type RtcHandler = (from: string, data: unknown) => void
 
@@ -109,25 +100,6 @@ function defaultSchedule(fn: () => void, ms: number): () => void {
   return () => clearTimeout(timer)
 }
 
-/** The browser's WebSocket behind the narrow interface the client drives. */
-function defaultConnect(url: string): SocketLike {
-  const ws = new WebSocket(url)
-  const like: SocketLike = {
-    get readyState() {
-      return ws.readyState
-    },
-    send: (raw) => ws.send(raw),
-    close: () => ws.close(),
-    onopen: null,
-    onmessage: null,
-    onclose: null,
-  }
-  ws.onopen = () => like.onopen?.()
-  ws.onmessage = (event) => like.onmessage?.(event)
-  ws.onclose = () => like.onclose?.()
-  return like
-}
-
 export class SignalingClient {
   private snapshot: SignalingSnapshot = INITIAL
   private listeners = new Set<() => void>()
@@ -142,7 +114,7 @@ export class SignalingClient {
   private readonly schedule: (fn: () => void, ms: number) => () => void
 
   constructor(private readonly options: SignalingClientOptions) {
-    this.connectSocket = options.connect ?? defaultConnect
+    this.connectSocket = options.connect ?? browserSocket
     this.schedule = options.schedule ?? defaultSchedule
   }
 
@@ -227,10 +199,10 @@ export class SignalingClient {
       if (this.options.room !== undefined) join.room = this.options.room
       socket.send(JSON.stringify(join))
     }
-    socket.onmessage = (event) => {
+    socket.onmessage = (raw) => {
       let packet: ServerPacket
       try {
-        packet = JSON.parse(String(event.data)) as ServerPacket
+        packet = JSON.parse(raw) as ServerPacket
       } catch {
         return
       }

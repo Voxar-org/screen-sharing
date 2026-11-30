@@ -43,7 +43,14 @@ class FakeSignaling {
     this.left = true
   }
   send = (msg: ClientMessage) => void this.sent.push(msg)
-  onRtc = () => () => {}
+  rtcHandlers = new Set<(from: string, data: unknown) => void>()
+  onRtc = (handler: (from: string, data: unknown) => void) => {
+    this.rtcHandlers.add(handler)
+    return () => this.rtcHandlers.delete(handler)
+  }
+  rtc(from: string, data: unknown) {
+    for (const handler of this.rtcHandlers) handler(from, data)
+  }
   requestDevicePairing = () => {}
   revokeDevice = () => {}
   clearDeviceToken = () => {}
@@ -151,7 +158,7 @@ describe('when a media session exists', () => {
     })
     const { deps } = FakeSession.made[0]
     deps.send({ t: 'rtc', to: 'bob', data: { kind: 'hello' } })
-    expect(signaling.sent).toEqual([{ t: 'rtc', to: 'bob', data: { kind: 'hello' } }])
+    expect(signaling.sent).toContainEqual({ t: 'rtc', to: 'bob', data: { kind: 'hello' } })
     expect(deps.isDevice('device:1')).toBe(true)
     expect(deps.isDevice('bob')).toBe(false)
   })
@@ -262,5 +269,64 @@ describe('ending', () => {
     call.leave()
     expect(signaling.left).toBe(true)
     expect(FakeSession.made[0].stopped).toBe(true)
+  })
+})
+
+describe("remote control of one's own devices", () => {
+  const mine = { id: 'device:1', ownerId: 'ann', label: 'iPhone', online: true }
+  const theirs = { id: 'device:2', ownerId: 'bob', label: 'Pixel', online: true }
+  const status = {
+    kind: 'dev-status',
+    settings: { camOn: true, micOn: false, gain: 1, resolution: '720p', zoom: null, cameraId: null },
+    caps: { zoom: null, camLabel: 'Back Camera', cameras: [{ deviceId: 'c1', label: 'Back Camera' }] },
+  }
+
+  test('an online device of ours is asked for its state, once', () => {
+    const { signaling } = harness()
+    signaling.set({ status: 'joined', selfId: 'ann', devices: [mine, theirs] })
+    signaling.set({ peers: [{ id: 'ann' }] })
+    const asks = signaling.sent.filter((m) => m.t === 'rtc' && m.data.kind === 'dev-status-req')
+    expect(asks).toEqual([{ t: 'rtc', to: 'device:1', data: { kind: 'dev-status-req' } }])
+  })
+
+  test('it is asked again when it comes back online', () => {
+    const { signaling } = harness()
+    signaling.set({ status: 'joined', selfId: 'ann', devices: [mine] })
+    signaling.set({ devices: [{ ...mine, online: false }] })
+    signaling.set({ devices: [mine] })
+    expect(signaling.sent.filter((m) => m.t === 'rtc' && m.data.kind === 'dev-status-req')).toHaveLength(2)
+  })
+
+  test("what our device reports becomes its status; anyone else's report is ignored", () => {
+    const { call, signaling } = harness()
+    signaling.set({ status: 'joined', selfId: 'ann', devices: [mine, theirs] })
+    signaling.rtc('device:1', status)
+    signaling.rtc('device:2', status)
+    signaling.rtc('bob', status)
+    expect([...call.getSnapshot().deviceStatus.keys()]).toEqual(['device:1'])
+    expect(call.getSnapshot().deviceStatus.get('device:1')?.caps.camLabel).toBe('Back Camera')
+  })
+
+  test('a report of the wrong shape is dropped, not trusted', () => {
+    const { call, signaling } = harness()
+    signaling.set({ status: 'joined', selfId: 'ann', devices: [mine] })
+    signaling.rtc('device:1', { kind: 'dev-status', settings: 'nope', caps: null })
+    signaling.rtc('device:1', { kind: 'dev-status', settings: { gain: 'loud' }, caps: { cameras: 'x' } })
+    expect(call.getSnapshot().deviceStatus.size).toBe(0)
+  })
+
+  test('a device that is gone loses its status', () => {
+    const { call, signaling } = harness()
+    signaling.set({ status: 'joined', selfId: 'ann', devices: [mine] })
+    signaling.rtc('device:1', status)
+    signaling.set({ devices: [] })
+    expect(call.getSnapshot().deviceStatus.size).toBe(0)
+  })
+
+  test('controlling a device sends it the change', () => {
+    const { call, signaling } = harness()
+    signaling.set({ status: 'joined', selfId: 'ann', devices: [mine] })
+    call.controlDevice('device:1', { micOn: true })
+    expect(signaling.sent.at(-1)).toEqual({ t: 'rtc', to: 'device:1', data: { kind: 'dev-ctl', patch: { micOn: true } } })
   })
 })
