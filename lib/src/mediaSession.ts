@@ -90,6 +90,31 @@ export interface MediaSnapshot {
   deviceError: { kind: 'mic' | 'camera'; recovered: boolean } | null
 }
 
+/** Media before any session exists: nothing captured, nothing connected. Never
+ *  mutated — every update builds new collections. */
+export const IDLE_MEDIA: MediaSnapshot = Object.freeze({
+  status: 'off',
+  muted: false,
+  speaking: new Set<string>(),
+  remoteStreams: new Map<string, MediaStream>(),
+  mics: [],
+  outputs: [],
+  cameras: [],
+  micId: '',
+  outputId: '',
+  localFeeds: [],
+  remoteFeeds: [],
+  latency: new Map(),
+  video: new Map(),
+  unreachable: new Set<string>(),
+  lagResults: new Map(),
+  measuring: null,
+  loopResult: null,
+  loopTesting: false,
+  mediaError: null,
+  deviceError: null,
+})
+
 export interface MediaSessionDeps {
   selfId: string
   /** Peer ids present when we joined — the peers we must offer media to. */
@@ -213,26 +238,10 @@ export class MediaSession {
         console.warn(`peer signal ${kind} failed for ${peerId}:`, cause),
     })
     this.snapshot = {
-      status: 'off',
+      ...IDLE_MEDIA,
       muted: settings.muted,
-      speaking: new Set(),
-      remoteStreams: new Map(),
-      mics: [],
-      outputs: [],
-      cameras: [],
       micId: settings.micId,
       outputId: settings.outputId,
-      localFeeds: [],
-      remoteFeeds: [],
-      latency: new Map(),
-      video: new Map(),
-      unreachable: new Set(),
-      lagResults: new Map(),
-      measuring: null,
-      loopResult: null,
-      loopTesting: false,
-      mediaError: null,
-      deviceError: null,
     }
   }
 

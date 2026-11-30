@@ -24,3 +24,6 @@ export {
   type SignalingSnapshot,
   type SocketLike,
 } from './signalingClient.js'
+export { AudioPlayback } from './audioPlayback.js'
+export { Call, type CallOptions, type CallSnapshot } from './call.js'
+export { IDLE_MEDIA } from './mediaSession.js'
