@@ -16,3 +16,11 @@ export { MediaSettings } from './mediaSettings.js'
 export { type ConnectionStatus } from './mediaLifecycle.js'
 export type { KeyValueStorage } from './storage.js'
 export { MediaSession, type LocalFeed, type MediaSessionDeps, type MediaSnapshot } from './mediaSession.js'
+export {
+  SignalingClient,
+  wireRefusal,
+  type RtcHandler,
+  type SignalingClientOptions,
+  type SignalingSnapshot,
+  type SocketLike,
+} from './signalingClient.js'
