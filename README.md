@@ -126,35 +126,40 @@ backlog, frames capped at 64 KiB, and failed joins throttled per address.
 
 ## The client library
 
+Connect, and put the video in your page:
+
 ```ts
 import { Call } from '@screen-sharing/lib'
 
-const call = new Call({
-  url: 'wss://calls.example.com/ws',
-  // The token names the room; pass `room` only for a token that leaves it open.
-  token: async () => (await (await fetch('/api/call-token')).json()).token,
+const call = new Call({ url: 'wss://example.com/ws', token })
+call.subscribe(() => {
+  for (const { key, name, video } of call.getSnapshot().videos) {
+    // A ready <video> per camera, yours included: append it where you like.
+    if (!video.isConnected) document.querySelector('#videos')!.append(video)
+  }
 })
-call.subscribe(() => render(call.getSnapshot()))
 call.start()
+call.enableCamera('')   // '' is any camera; call.toggleMute() for the mic
 ```
 
-The snapshot has two halves. `connection`: status, who you are, the people
-(`peers`) and devices in the room, a pending pairing code. `media`: local and
-remote camera feeds as `MediaStream`s, who is speaking, mute and device state,
-per-peer latency and video health. Actions are methods: `toggleMute`,
-`enableCamera`, `setMic`, `setOutput`, `reportViewSize` (tell a sender how wide
-you render its feed, so it encodes no larger),
-`requestDevicePairing`, `controlDevice`, `leave`.
+`videos` holds one element per camera in the room, ours first (`peerId: null`),
+each with `name` for a caption ("Ann", or "Ann · iPhone" for a paired phone).
+The elements play muted and inline; each reports how wide it is drawn so the
+sender encodes no larger; a camera that goes is taken out of the page with its
+element. Voices play by themselves, through hidden `<audio>` elements the call
+manages (never WebAudio — see the lessons).
 
-Remote voices play by themselves through hidden `<audio>` elements the call
-manages (never WebAudio — see the lessons). Pass `audio: false` to play
-`media.remoteStreams` yourself.
+The rest of the snapshot is there when you want more: `connection` (status,
+the people and devices in the room) and `media` (who is speaking, mute state,
+devices to pick from, per-peer video health). Actions are methods: `toggleMute`,
+`enableCamera`, `disableCamera`, `setMic`, `setOutput`, `requestDevicePairing`,
+`controlDevice`, `leave`.
 
 - **With a bundler**: depend on `@screen-sharing/lib` (and `@screen-sharing/protocol`) —
   as a workspace, or from `npm pack` of each after `npm run build`; nothing is
   published to a registry yet — and import as above.
 - **Without one**: `npm run build --workspace=lib` produces
-  `lib/dist/screen-sharing.js`, one self-contained ES module (48 kB minified):
+  `lib/dist/screen-sharing.js`, one self-contained ES module (49 kB minified):
   `<script type="module">import { Call } from './screen-sharing.js'</script>`.
 - **React**: `import { useCall } from '@screen-sharing/lib/react'` holds a call for
   as long as a component is mounted.

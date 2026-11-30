@@ -12,6 +12,7 @@ const IDLE: CallSnapshot = {
   connection: IDLE_SIGNALING,
   media: IDLE_MEDIA,
   deviceStatus: new Map(),
+  videos: [],
 }
 const noSubscribe = () => () => {}
 const idle = () => IDLE

@@ -79,3 +79,39 @@ describe('two people in a room', () => {
     await expect.poll(() => ann.getSnapshot().media.remoteStreams.has('bob'), { timeout: 5_000 }).toBe(false)
   }, 40_000)
 })
+
+describe('the video to put in your page', () => {
+  test('each camera comes as a ready <video>: yours and theirs, sized for the sender, gone when it goes', async () => {
+    const r = room()
+    const ann = join('ann', r)
+    const bob = join('bob', r)
+    // What Bob's page draws is reported to the sender; watched from the start.
+    const reports: Array<[string, string, number]> = []
+    bob.reportViewSize = (peerId, feedId, width) => void reports.push([peerId, feedId, width])
+    await expect.poll(() => ann.getSnapshot().media.status, { timeout: 10_000 }).toBe('on')
+    await expect.poll(() => ann.getSnapshot().media.cameras.length, { timeout: 10_000 }).toBeGreaterThan(0)
+    ann.enableCamera(ann.getSnapshot().media.cameras[0].deviceId)
+
+    // Ann's own camera, for her page: no person to report to.
+    await expect.poll(() => ann.getSnapshot().videos.filter((v) => v.peerId === null).length, { timeout: 10_000 }).toBe(1)
+    expect(ann.getSnapshot().videos[0].video.srcObject).toBe(ann.getSnapshot().media.localFeeds[0].stream)
+
+    // Ann's camera on Bob's page: an element ready to append.
+    await expect.poll(() => bob.getSnapshot().videos.filter((v) => v.peerId === 'ann').length, { timeout: 15_000 }).toBe(1)
+    const theirs = bob.getSnapshot().videos.find((v) => v.peerId === 'ann')!
+    expect(theirs.name).toBe('ann')
+    expect(theirs.video.srcObject).toBe(bob.getSnapshot().media.remoteFeeds[0].stream)
+    expect([theirs.video.muted, theirs.video.autoplay, theirs.video.playsInline]).toEqual([true, true, true])
+
+    theirs.video.style.width = '320px'
+    document.body.append(theirs.video)
+    await expect
+      .poll(() => reports.some(([peer, feed, width]) => peer === 'ann' && feed === theirs.feedId && width === Math.round(320 * devicePixelRatio)), { timeout: 5_000 })
+      .toBe(true)
+
+    ann.disableCamera(ann.getSnapshot().media.localFeeds[0].deviceId)
+    await expect.poll(() => bob.getSnapshot().videos.length, { timeout: 15_000 }).toBe(0)
+    // Taken out of the page too, so nothing is left showing a frozen frame.
+    expect(theirs.video.isConnected).toBe(false)
+  }, 60_000)
+})

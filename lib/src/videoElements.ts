@@ -1,0 +1,128 @@
+import type { Peer, RemoteDevice } from '@screen-sharing/protocol'
+import type { LocalFeed } from './mediaSession.js'
+import type { RemoteFeed } from './videoFeeds.js'
+
+/** One camera, as an element to put in the page. */
+export interface CallVideo {
+  /** Stable while the camera is on: `<peer>/<feed>`, or `self/<feed>`. */
+  key: string
+  /** Whose camera: a peer, a paired device's id, or null for our own. */
+  peerId: string | null
+  feedId: string
+  /** Who it is, for a caption: the person, or "Ann · iPhone" for a device. */
+  name: string
+  /** The camera's own label ("FaceTime HD Camera"). */
+  label: string
+  /** Ready to append: playing, muted (voices play elsewhere, never here),
+   *  inline on phones. Removed from the page when the camera goes. */
+  video: HTMLVideoElement
+}
+
+/** Who a media peer is, in words: a person, or a person's paired device. */
+export function nameOf(peerId: string, peers: readonly Peer[], devices: readonly RemoteDevice[]): string {
+  const peer = peers.find((p) => p.id === peerId)
+  if (peer) return peer.name || peer.id
+  const device = devices.find((d) => d.id === peerId)
+  if (!device) return peerId
+  const owner = peers.find((p) => p.id === device.ownerId)
+  return owner ? `${owner.name || owner.id} · ${device.label}` : device.label
+}
+
+/**
+ * The `<video>` elements for a call's cameras, kept across snapshots: a new
+ * element for the same stream would restart its playback.
+ *
+ * Each element of someone else's camera reports how wide it is drawn, in
+ * device pixels, so the sender encodes no larger than what is shown.
+ */
+export class VideoElements {
+  private entries = new Map<string, { video: HTMLVideoElement; stop: () => void }>()
+  private last: CallVideo[] = []
+
+  constructor(private readonly reportViewSize: (peerId: string, feedId: string, width: number) => void) {}
+
+  /** The videos for these feeds; the same array while nothing changed. */
+  sync(
+    local: readonly LocalFeed[],
+    remote: readonly RemoteFeed<MediaStream>[],
+    selfId: string | null,
+    peers: readonly Peer[],
+    devices: readonly RemoteDevice[],
+  ): CallVideo[] {
+    const wanted = [
+      ...local.map((feed) => ({
+        key: `self/${feed.feedId}`,
+        peerId: null,
+        feedId: feed.feedId,
+        name: selfId ? nameOf(selfId, peers, devices) : '',
+        label: feed.label,
+        stream: feed.stream,
+      })),
+      ...remote.map((feed) => ({
+        key: `${feed.peerId}/${feed.feedId}`,
+        peerId: feed.peerId,
+        feedId: feed.feedId,
+        name: nameOf(feed.peerId, peers, devices),
+        label: feed.label,
+        stream: feed.stream,
+      })),
+    ]
+    const keys = new Set(wanted.map((w) => w.key))
+    for (const [key, entry] of this.entries) {
+      if (keys.has(key)) continue
+      entry.stop()
+      this.entries.delete(key)
+    }
+    const videos = wanted.map(({ stream, ...rest }) => ({ ...rest, video: this.element(rest.key, rest.peerId, rest.feedId, stream) }))
+    const same =
+      videos.length === this.last.length &&
+      videos.every((v, i) => {
+        const was = this.last[i]
+        return was.key === v.key && was.video === v.video && was.name === v.name && was.label === v.label
+      })
+    if (!same) this.last = videos
+    return this.last
+  }
+
+  stop(): void {
+    for (const entry of this.entries.values()) entry.stop()
+    this.entries.clear()
+    this.last = []
+  }
+
+  private element(key: string, peerId: string | null, feedId: string, stream: MediaStream): HTMLVideoElement {
+    const existing = this.entries.get(key)
+    if (existing) {
+      if (existing.video.srcObject !== stream) existing.video.srcObject = stream
+      return existing.video
+    }
+    const video = document.createElement('video')
+    video.autoplay = true
+    video.playsInline = true
+    video.muted = true
+    video.srcObject = stream
+    let observer: ResizeObserver | null = null
+    let timer: ReturnType<typeof setTimeout> | null = null
+    if (peerId !== null) {
+      const report = () => {
+        const width = Math.round(video.clientWidth * (window.devicePixelRatio || 1))
+        if (width > 0) this.reportViewSize(peerId, feedId, width)
+      }
+      observer = new ResizeObserver(() => {
+        if (timer) clearTimeout(timer)
+        timer = setTimeout(report, 300) // settle before renegotiating bitrate
+      })
+      observer.observe(video)
+    }
+    this.entries.set(key, {
+      video,
+      stop: () => {
+        observer?.disconnect()
+        if (timer) clearTimeout(timer)
+        video.srcObject = null
+        video.remove()
+      },
+    })
+    return video
+  }
+}

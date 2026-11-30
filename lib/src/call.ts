@@ -6,6 +6,7 @@ import { IDLE_MEDIA, MediaSession, type MediaSessionDeps, type MediaSnapshot } f
 import { MediaSettings } from './mediaSettings.js'
 import { SignalingClient, type SignalingClientOptions, type SignalingSnapshot } from './signalingClient.js'
 import type { KeyValueStorage } from './storage.js'
+import { VideoElements, type CallVideo } from './videoElements.js'
 
 /**
  * A call: one signaling connection and the media session riding on it.
@@ -76,6 +77,8 @@ export interface CallSnapshot {
   /** What each of OUR paired devices last reported: its settings and what it
    *  can do. Absent until the device answers. */
   deviceStatus: ReadonlyMap<string, DeviceStatus>
+  /** Every camera in the call, ours first, as a `<video>` to put in the page. */
+  videos: readonly CallVideo[]
 }
 
 export class Call {
@@ -102,12 +105,14 @@ export class Call {
   /** Our devices seen online, so each is asked for its state once per visit. */
   private devicesAsked = new Set<string>()
   private unsubscribeRtc: (() => void) | null = null
+  /** Through the property, so whatever `reportViewSize` is now gets called. */
+  private readonly videoElements = new VideoElements((peerId, feedId, width) => this.reportViewSize(peerId, feedId, width))
 
   constructor(options: CallOptions) {
     this.signaling = options.signaling ?? new SignalingClient(options)
     this.settings = new MediaSettings(options.storage ?? localStorage, options.storagePrefix)
     this.createSession = options.createMediaSession ?? ((deps, settings) => new MediaSession(deps, settings))
-    this.snapshot = { connection: this.signaling.getSnapshot(), media: IDLE_MEDIA, deviceStatus: this.deviceStatus }
+    this.snapshot = { connection: this.signaling.getSnapshot(), media: IDLE_MEDIA, deviceStatus: this.deviceStatus, videos: [] }
     this.audioOption = options.audio
   }
 
@@ -154,6 +159,8 @@ export class Call {
   }
 
   private endPlayback() {
+    this.videoElements.stop()
+    this.snapshot = { ...this.snapshot, videos: [] }
     this.playback?.stop()
     this.playback = null
     this.ownAudioContainer?.remove()
@@ -194,7 +201,8 @@ export class Call {
     ) {
       return
     }
-    this.snapshot = { connection, media, deviceStatus }
+    const videos = this.videoElements.sync(media.localFeeds, media.remoteFeeds, connection.selfId, connection.peers, connection.devices)
+    this.snapshot = { connection, media, deviceStatus, videos }
     this.playback?.sync(media.remoteStreams, media.outputId)
     for (const listener of this.listeners) listener()
   }

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import type { ClientMessage, IceServerConfig } from '@screen-sharing/protocol'
 import { Call, type MediaSessionLike } from '../src/call.js'
-import type { MediaSessionDeps, MediaSnapshot } from '../src/mediaSession.js'
+import { IDLE_MEDIA, type MediaSessionDeps, type MediaSnapshot } from '../src/mediaSession.js'
 import type { SignalingSnapshot } from '../src/signalingClient.js'
 
 // `Call` is the glue dndtable kept in its `useMedia` hook: when a media session
@@ -62,7 +62,8 @@ class FakeSignaling {
 
 class FakeSession implements MediaSessionLike {
   static made: FakeSession[] = []
-  snapshot = { status: 'off' } as MediaSnapshot
+  // The real idle snapshot, so the call sees the fields a session always has.
+  snapshot: MediaSnapshot = { ...IDLE_MEDIA }
   listeners = new Set<() => void>()
   started = false
   stopped = false
