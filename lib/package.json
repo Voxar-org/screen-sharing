@@ -1,0 +1,16 @@
+{
+  "name": "@screen-sharing/lib",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "dependencies": {
+    "@screen-sharing/protocol": "0.1.0"
+  }
+}
