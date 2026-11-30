@@ -405,7 +405,7 @@ describe('ICE watchdog escalation', () => {
     ])
   })
 
-  /* @Voxar on dndtable#298: "I don't understand any of this and I don't see why you
+  /* dndtable's owner on dndtable#298: "I don't understand any of this and I don't see why you
    * can't make an informed decision on it." He was right — the ladder was
    * uncapped, it burned a core replacing a peer that was never coming back, and
    * the player saw a blank tile with nothing to explain it.
