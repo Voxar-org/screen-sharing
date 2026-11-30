@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Call, type CallOptions, type CallSnapshot } from './call.js'
 import { IDLE_MEDIA } from './mediaSession.js'
+import { IDLE_SIGNALING } from './signalingClient.js'
 
 /**
  * React binding, kept thin on purpose: every decision lives in `Call`, which is
@@ -8,18 +9,7 @@ import { IDLE_MEDIA } from './mediaSession.js'
  */
 
 const IDLE: CallSnapshot = {
-  connection: {
-    status: 'connecting',
-    error: null,
-    errorCode: null,
-    selfId: null,
-    room: null,
-    peers: [],
-    devices: [],
-    iceServers: [],
-    initialPeers: [],
-    deviceToken: null,
-  },
+  connection: IDLE_SIGNALING,
   media: IDLE_MEDIA,
   deviceStatus: new Map(),
 }

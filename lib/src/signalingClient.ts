@@ -57,7 +57,8 @@ export interface SignalingSnapshot {
   deviceToken: { token: string; expiresAt: number } | null
 }
 
-const INITIAL: SignalingSnapshot = {
+/** The snapshot before anything has happened. */
+export const IDLE_SIGNALING: SignalingSnapshot = {
   status: 'connecting',
   error: null,
   errorCode: null,
@@ -101,7 +102,7 @@ function defaultSchedule(fn: () => void, ms: number): () => void {
 }
 
 export class SignalingClient {
-  private snapshot: SignalingSnapshot = INITIAL
+  private snapshot: SignalingSnapshot = IDLE_SIGNALING
   private listeners = new Set<() => void>()
   private rtcHandlers = new Set<RtcHandler>()
   private socket: SocketLike | null = null
