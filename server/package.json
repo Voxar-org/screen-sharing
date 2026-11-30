@@ -10,15 +10,17 @@
     }
   },
   "bin": {
-    "screen-sharing-server": "./dist/main.js"
+    "screen-sharing-server": "./dist/main.js",
+    "screen-sharing-token": "./dist/tokenMain.js"
   },
   "files": [
     "dist"
   ],
   "scripts": {
     "dev": "tsx watch --conditions=source src/main.ts",
-    "build": "tsc -p tsconfig.build.json && esbuild src/main.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/main.js --sourcemap --conditions=source --external:ws --external:jose",
-    "start": "node dist/main.js"
+    "build": "tsc -p tsconfig.build.json && esbuild src/main.ts src/tokenMain.ts --bundle --platform=node --format=esm --target=node22 --outdir=dist --sourcemap --conditions=source --external:ws --external:jose",
+    "start": "node dist/main.js",
+    "token": "tsx --conditions=source src/tokenMain.ts"
   },
   "dependencies": {
     "@screen-sharing/protocol": "0.1.0",

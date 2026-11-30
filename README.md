@@ -56,6 +56,19 @@ import { mintToken } from '@screen-sharing/server'
 const token = await mintToken({ sub: user.id, name: user.name, room }, process.env.TOKEN_SECRET, { ttlSeconds: 300 })
 ```
 
+With no host site in front of the server, mint them by hand — one per person,
+pinned to a room; starting a room and joining one are the same token, since
+the first valid join creates the room:
+
+```sh
+TOKEN_SECRET=... npm run token --workspace=server -- --sub ann --name Ann --room standup --url https://calls.example.com
+# https://calls.example.com/#token=eyJ…   (screen-sharing-token once built)
+```
+
+Such a link is a bearer credential for its whole life (12 hours by default,
+`--hours` to change): it is what every reconnect in that tab uses, and nothing
+revokes it sooner.
+
 Give the client a **function** that fetches a token, not a token: it is called
 before every connection attempt, so a reconnect after the token expired gets a
 fresh one. A user you revoke stops getting tokens and is out at their next
