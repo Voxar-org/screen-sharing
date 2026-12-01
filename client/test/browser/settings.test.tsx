@@ -57,7 +57,7 @@ describe('picking a camera', () => {
     expect(calls).toEqual(['off:front'])
   })
 
-  test("a phone's many lenses are just Front and Back, each the camera that does the most", async () => {
+  test("a phone's many lenses are just Front and Back, each its plain camera", async () => {
     const iphone = ['Front Ultra Wide Camera', 'Back Triple Camera', 'Back Ultra Wide Camera', 'Back Camera', 'Front Camera', 'Back Telephoto Camera'].map(
       (label) => ({ deviceId: label, label, kind: 'videoinput', groupId: '' }),
     ) as unknown as MediaDeviceInfo[]
@@ -65,7 +65,7 @@ describe('picking a camera', () => {
     const picker = (await screen).getByRole('combobox', { name: 'Camera' })
     expect([...(picker.element() as HTMLSelectElement).options].map((o) => o.text)).toEqual(['Off', 'Front', 'Back'])
     await userEvent.selectOptions(picker, 'Back')
-    expect(calls).toEqual(['on:Back Triple Camera'])
+    expect(calls).toEqual(['on:Back Camera'])
   })
 
   test('the back camera on shows as Back, whichever back lens it is', async () => {

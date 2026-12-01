@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { FULL_FRAME, POOR_SUSTAIN_MS, classifyVideo, isPoorVideo, sustainedPoor, type CallVideo, type Framing, type LocalFeed, type MediaSnapshot } from '@screen-sharing/lib'
 import type { Peer, RemoteDevice } from '@screen-sharing/protocol'
+import { lensButtons, type LensButton } from './cameraChoices.js'
 import { feedOwner } from './feedViews.js'
 import { distance, IDENTITY, midpoint, panBy, panFraming, zoomAt, zoomFramingAt, type View } from './pinch.js'
 import { FreeLayout, moveTile, placeNew, resizeTile, TILE_ASPECT, type Placement, type Rect } from './freeLayout.js'
@@ -22,8 +23,10 @@ interface Props {
   media: MediaSnapshot
   /** The call's video elements: the page only places them. */
   videos: readonly CallVideo[]
-  /** Frame one of our own cameras: what everyone receives. */
+  /** Crop one of our own cameras: what everyone receives. */
   onCameraFraming: (deviceId: string, framing: Framing) => void
+  /** Switch our camera to another lens: on a phone, a camera of its own. */
+  onSwitchCamera: (deviceId: string) => void
   /** Whose layout this is: a free layout is kept per room. */
   layoutKey: string
   /** How long trouble must last before a tile badges it. Injected so tests can
@@ -51,7 +54,7 @@ function useSize(ref: React.RefObject<HTMLElement | null>): { width: number; hei
  * tiles largest. Clicking a tile spotlights it: it takes the stage and the rest
  * line up beneath it.
  */
-export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, layoutKey, settleMs = POOR_SUSTAIN_MS }: Props) {
+export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, onSwitchCamera, layoutKey, settleMs = POOR_SUSTAIN_MS }: Props) {
   const tiles = stageTiles(selfId, peers, devices, videos)
   const stageRef = useRef<HTMLDivElement>(null)
   const { width, height } = useSize(stageRef)
@@ -206,6 +209,8 @@ export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, 
       // Our own camera: a pinch frames what everyone receives.
       camera={tile.self ? (media.localFeeds.find((feed) => feed.feedId === tile.feedId) ?? null) : null}
       onCameraFraming={onCameraFraming}
+      lenses={tile.self ? lensButtons(media.cameras, media.localFeeds.find((feed) => feed.feedId === tile.feedId)?.deviceId ?? null) : []}
+      onSwitchCamera={onSwitchCamera}
       onClick={() => (placements ? raise(tile.key) : setSpotKey(spotlit ? null : tile.key))}
     />
   )
@@ -265,6 +270,8 @@ function TileView({
   problem,
   camera,
   onCameraFraming,
+  lenses,
+  onSwitchCamera,
   onClick,
 }: {
   tile: StageTile
@@ -284,6 +291,9 @@ function TileView({
   problem: string | null
   camera: LocalFeed | null
   onCameraFraming: (deviceId: string, framing: Framing) => void
+  /** Our camera's lenses, each a camera of its own; empty where there are none. */
+  lenses: LensButton[]
+  onSwitchCamera: (deviceId: string) => void
   onClick: () => void
 }) {
   // The call's own element, moved in rather than copied: it keeps playing, and
@@ -294,7 +304,7 @@ function TileView({
     if (el && tile.video && tile.video.parentElement !== el) el.append(tile.video)
   }, [tile.video])
 
-  const root = useRef<HTMLButtonElement>(null)
+  const root = useRef<HTMLDivElement>(null)
   // Pinching our own camera frames what it sends, so everyone receives it;
   // pinching anyone else's zooms only our view of it.
   const [view, setView] = useState<View>(IDENTITY)
@@ -325,6 +335,8 @@ function TileView({
   const zoomBy = (factor: number, focus: { x: number; y: number }) => {
     if (camera) {
       const { u, v } = fraction(focus)
+      // The camera's own zoom first where it has one (it never switches
+      // camera), then a crop for the rest.
       frame(zoomFramingAt(gesture.current.framing, factor, u, v, camera.maxFraming, camera.minFraming))
     } else if (tile.video) {
       setView((v) => zoomAt(v, factor, focus, size()))
@@ -359,7 +371,7 @@ function TileView({
 
   const classes = ['stage-tile', speaking ? 'speaking' : '', spotlit ? 'spotlit' : '', tile.self ? 'self' : '']
   return (
-    <button
+    <div
       ref={(el) => {
         root.current = el
         register(el)
@@ -417,6 +429,17 @@ function TileView({
       onPointerUp={(e) => void gesture.current.points.delete(e.pointerId)}
       onPointerCancel={(e) => void gesture.current.points.delete(e.pointerId)}
       onLostPointerCapture={(e) => void gesture.current.points.delete(e.pointerId)}
+      // A container, not a button: it holds buttons of its own (the lens
+      // steps), and a button inside a button is not one a screen reader can
+      // reach. Focusable, and Enter or Space taps it.
+      role="group"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault()
+          onClick()
+        }
+      }}
       aria-label={`${tile.title}${tile.self ? ' (you)' : ''}${spotlit ? ', spotlit' : ''}`}
       title={spotlit ? 'Back to everyone' : 'Spotlight'}
     >
@@ -456,6 +479,17 @@ function TileView({
         onClick={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
       />
+      {camera && lenses.length > 0 && (
+        // A phone's lenses, as its camera app offers them: each a camera of
+        // its own, switched to. Pinching only crops what it sees.
+        <span className="lens-buttons" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
+          {lenses.map((lens) => (
+            <button key={lens.deviceId} aria-pressed={lens.deviceId === camera.deviceId} onClick={() => onSwitchCamera(lens.deviceId)}>
+              {lens.label}
+            </button>
+          ))}
+        </span>
+      )}
       {problem !== null && (
         // An icon, never hover-only and never a pill of text over the picture
         // (dndtable#93); the reason is its accessible name.
@@ -463,6 +497,6 @@ function TileView({
           <span aria-hidden="true">▲</span>
         </span>
       )}
-    </button>
+    </div>
   )
 }

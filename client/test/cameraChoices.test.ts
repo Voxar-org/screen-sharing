@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { cameraPicker, phoneCameras, startCamera } from '../src/cameraChoices.js'
+import { cameraPicker, lensButtons, phoneCameras, startCamera } from '../src/cameraChoices.js'
 
 // A phone lists every lens and every lens combination as a camera of its own.
 // A person picks front or back; the phone's own virtual cameras switch lenses
@@ -19,17 +19,10 @@ const iphone = [
 ].map(cam)
 
 describe("a phone's cameras, as a person picks them", () => {
-  test('front and back, each the camera that does the most', () => {
+  test('front and back, each its plain camera: the lens buttons pick the others', () => {
     expect(phoneCameras(iphone)).toEqual([
       { label: 'Front', deviceId: 'front-camera' },
-      { label: 'Back', deviceId: 'back-triple-camera' },
-    ])
-  })
-
-  test('an older iPhone: the best back camera it has', () => {
-    expect(phoneCameras(['Front Camera', 'Back Camera', 'Back Dual Camera'].map(cam))).toEqual([
-      { label: 'Front', deviceId: 'front-camera' },
-      { label: 'Back', deviceId: 'back-dual-camera' },
+      { label: 'Back', deviceId: 'back-camera' },
     ])
   })
 
@@ -62,9 +55,9 @@ describe('a camera picker', () => {
     expect(cameraPicker(iphone, 'back-ultra-wide-camera')).toEqual({
       options: [
         { label: 'Front', deviceId: 'front-camera' },
-        { label: 'Back', deviceId: 'back-triple-camera' },
+        { label: 'Back', deviceId: 'back-camera' },
       ],
-      selected: 'back-triple-camera',
+      selected: 'back-camera',
     })
     expect(cameraPicker(iphone, null).selected).toBe('')
   })
@@ -78,5 +71,26 @@ describe('a camera picker', () => {
       ],
       selected: 'x',
     })
+  })
+})
+
+describe("the lens buttons on your own tile", () => {
+  test("one per camera on the side in use, widest first; a phone's combined cameras are not lenses", () => {
+    expect(lensButtons(iphone, 'back-camera')).toEqual([
+      { label: '0.5×', deviceId: 'back-ultra-wide-camera' },
+      { label: '1×', deviceId: 'back-camera' },
+      { label: 'Tele', deviceId: 'back-telephoto-camera' },
+    ])
+    expect(lensButtons(iphone, 'back-telephoto-camera').map((b) => b.label)).toEqual(['0.5×', '1×', 'Tele'])
+    expect(lensButtons(iphone, 'front-camera')).toEqual([
+      { label: '0.5×', deviceId: 'front-ultra-wide-camera' },
+      { label: '1×', deviceId: 'front-camera' },
+    ])
+  })
+
+  test('none with one lens on a side, none on a computer, none with the camera off', () => {
+    expect(lensButtons(['Front Camera', 'Back Camera'].map(cam), 'back-camera')).toEqual([])
+    expect(lensButtons(['FaceTime HD Camera', 'Logitech BRIO'].map(cam), 'facetime-hd-camera')).toEqual([])
+    expect(lensButtons(iphone, null)).toEqual([])
   })
 })

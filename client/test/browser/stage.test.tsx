@@ -30,7 +30,7 @@ function videosOf(media: MediaSnapshot): CallVideo[] {
   ]
 }
 
-async function mount(media: MediaSnapshot, framings: Array<[string, Framing]> = [], size = { width: 800, height: 600 }, settleMs = 0, layoutKey = `room-${Math.random()}`) {
+async function mount(media: MediaSnapshot, framings: Array<[string, Framing]> = [], size = { width: 800, height: 600 }, settleMs = 0, layoutKey = `room-${Math.random()}`, switches: string[] = []) {
   const screen = await render(
     <div style={{ ...size, display: 'flex' }}>
       <Stage
@@ -41,6 +41,7 @@ async function mount(media: MediaSnapshot, framings: Array<[string, Framing]> = 
         videos={videosOf(media)}
         layoutKey={layoutKey}
         onCameraFraming={(deviceId, framing) => framings.push([deviceId, framing])}
+        onSwitchCamera={(deviceId) => switches.push(deviceId)}
         settleMs={settleMs}
       />
     </div>,
@@ -316,5 +317,32 @@ describe('placing feeds freely', () => {
     await pinch([{ x: x - 20, y }, { x: x + 20, y }], [{ x: x - 70, y }, { x: x + 70, y }])
     await expect.poll(() => new DOMMatrix(getComputedStyle(tile('Ana').querySelector('.tile-video')!).transform).a).toBeGreaterThan(1.5)
     expect(rectOf(tile('Ana'))).toEqual(placed)
+  })
+})
+
+describe("your own camera's lenses", () => {
+  /** An iPhone's cameras, as the browser lists them. */
+  const iphone = ['Back Triple Camera', 'Back Ultra Wide Camera', 'Back Camera', 'Back Telephoto Camera', 'Front Camera'].map(
+    (label) => ({ deviceId: label, label, kind: 'videoinput', groupId: '' }),
+  ) as unknown as MediaDeviceInfo[]
+
+  test('a button per camera on the side in use; a tap switches to it; the one in use is marked', async () => {
+    const media = makeMedia(1)
+    media.cameras = iphone
+    media.localFeeds[0].deviceId = 'Back Camera'
+    const switches: string[] = []
+    const screen = await mount(media, [], undefined, 0, undefined, switches)
+    await expect.element(screen.getByRole('button', { name: '1×' })).toHaveAttribute('aria-pressed', 'true')
+    expect([...screen.container.querySelectorAll('.lens-buttons button')].map((b) => b.textContent)).toEqual(['0.5×', '1×', 'Tele'])
+    screen.getByRole('button', { name: 'Tele' }).element().dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(switches).toEqual(['Back Telephoto Camera'])
+    // A lens tap is not a tap on the tile: nothing spotlit.
+    await expect.element(screen.getByLabelText('Tester (you), spotlit')).not.toBeInTheDocument()
+  })
+
+  test('a computer camera has no lens buttons', async () => {
+    const screen = await mount(makeMedia(1))
+    await expect.poll(() => screen.container.querySelectorAll('.stage-tile').length).toBeGreaterThan(0)
+    expect(screen.container.querySelector('.lens-buttons')).toBeNull()
   })
 })

@@ -11,19 +11,18 @@ function sideOf(label: string): 'Front' | 'Back' | null {
   return null
 }
 
-/** iOS's virtual cameras first: they switch lenses by themselves as they zoom,
- *  so the camera that combines the most lenses does the most. Then the plain
- *  camera, then single special lenses. */
-const PREFERENCE = [/triple/i, /dual wide/i, /dual/i, /^(front|back) camera$/i, /ultra wide/i, /telephoto/i]
+/** The plain camera of a side first: the lens buttons switch to the others.
+ *  Then, on a phone without one, whatever it has. */
+const PREFERENCE = [/^(front|back) camera$/i, /dual wide/i, /dual/i, /triple/i, /ultra wide/i, /telephoto/i]
 const rank = (label: string) => {
   const at = PREFERENCE.findIndex((re) => re.test(label))
   return at === -1 ? PREFERENCE.length : at
 }
 
 /**
- * A phone's cameras as a person picks them: Front and Back, each the camera
- * that does the most. A phone lists every lens and lens combination as a
- * camera of its own, which nobody wants to choose between. Null when the
+ * A phone's cameras as a person picks them: Front and Back, each its plain
+ * camera. A phone lists every lens and lens combination as a camera of its
+ * own; the lenses are the buttons on your own tile (`lensButtons`). Null when the
  * cameras are not a phone's (any of them faces neither way): a computer's
  * cameras are different devices, and stay as they are.
  */
@@ -59,4 +58,33 @@ export function cameraPicker(
   if (options.some((option) => option.deviceId === onDeviceId)) return { options, selected: onDeviceId }
   const side = sideOf(cameras.find((camera) => camera.deviceId === onDeviceId)?.label ?? '')
   return { options, selected: sides?.find((choice) => choice.label === side)?.deviceId ?? onDeviceId }
+}
+
+/** A phone's single lenses, as its camera app labels them: widest first. Its
+ *  combined cameras (Dual, Triple) are several lenses, not one. */
+const LENSES: Array<{ match: RegExp; label: string }> = [
+  { match: /ultra wide/i, label: '0.5×' },
+  { match: /^(front|back) camera$/i, label: '1×' },
+  { match: /telephoto/i, label: 'Tele' },
+]
+
+/**
+ * The lens buttons on your own tile: one per camera on the side in use —
+ * each lens of a phone is a camera of its own — widest first. None on a
+ * computer, with the camera off, or with only one lens on that side.
+ */
+export function lensButtons(cameras: readonly { deviceId: string; label: string }[], onDeviceId: string | null): LensButton[] {
+  if (onDeviceId === null || phoneCameras(cameras) === null) return []
+  const side = sideOf(cameras.find((camera) => camera.deviceId === onDeviceId)?.label ?? '')
+  if (side === null) return []
+  const buttons = LENSES.flatMap(({ match, label }) => {
+    const camera = cameras.find((c) => sideOf(c.label) === side && !/dual|triple/i.test(c.label) && match.test(c.label))
+    return camera ? [{ label, deviceId: camera.deviceId }] : []
+  })
+  return buttons.length >= 2 ? buttons : []
+}
+
+export interface LensButton {
+  label: string
+  deviceId: string
 }
