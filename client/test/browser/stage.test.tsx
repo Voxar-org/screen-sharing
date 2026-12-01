@@ -30,7 +30,7 @@ function videosOf(media: MediaSnapshot): CallVideo[] {
   ]
 }
 
-async function mount(media: MediaSnapshot, framings: Array<[string, Framing]> = [], size = { width: 800, height: 600 }) {
+async function mount(media: MediaSnapshot, framings: Array<[string, Framing]> = [], size = { width: 800, height: 600 }, settleMs = 0) {
   const screen = await render(
     <div style={{ ...size, display: 'flex' }}>
       <Stage
@@ -40,7 +40,7 @@ async function mount(media: MediaSnapshot, framings: Array<[string, Framing]> = 
         media={media}
         videos={videosOf(media)}
         onCameraFraming={(deviceId, framing) => framings.push([deviceId, framing])}
-        settleMs={0}
+        settleMs={settleMs}
       />
     </div>,
   )
@@ -150,6 +150,21 @@ describe('what a person sees when video goes bad', () => {
   test('everyone bad at once says it is your connection, in one line', async () => {
     const screen = await mount(withHealth(new Map([['ana', breakingUp], ['bo', breakingUp]])))
     await expect.element(screen.getByText(/your connection, not theirs/i)).toBeVisible()
+  })
+
+  test('a room-wide note is one short line over the video, the whole story in its name', async () => {
+    const screen = await mount(withHealth(new Map([['ana', { ...healthy, limitation: 'bandwidth' }], ['bo', healthy]])), [], { width: 380, height: 700 })
+    const note = screen.getByRole('status')
+    await expect.element(note).toHaveAccessibleName(/cut back to fit your upload/i)
+    const el = note.element() as HTMLElement
+    const lineHeight = parseFloat(getComputedStyle(el).lineHeight)
+    expect(el.getBoundingClientRect().height).toBeLessThan(lineHeight * 1.8)
+  })
+
+  test('and says nothing about trouble that has not lasted: every call starts with its upload ramping up', async () => {
+    const screen = await mount(withHealth(new Map([['ana', { ...healthy, limitation: 'bandwidth' }], ['bo', healthy]])), [], undefined, 60_000)
+    await expect.poll(() => tiles(screen).length).toBe(3)
+    expect(screen.container.querySelector('.stage-verdict')).toBeNull()
   })
 
   test('your own upload being cut back is said plainly, whoever else looks fine', async () => {

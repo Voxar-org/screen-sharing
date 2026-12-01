@@ -7,6 +7,13 @@ import { fitGrid, stageTiles, type StageTile } from './stageTiles.js'
 
 const GAP = 8
 
+/** The room-wide notes, short enough for one line on a phone. */
+const SHORT_NOTE: Record<string, string> = {
+  'your-upload': 'Others see you at reduced quality',
+  'your-connection': 'Everyone looks bad: your connection, not theirs',
+  unknown: 'The picture is breaking up',
+}
+
 interface Props {
   selfId: string | null
   peers: readonly Peer[]
@@ -78,6 +85,14 @@ export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, 
     return sustained
   }, [media.video, media.unreachable, settleMs])
 
+  // The room-wide note waits for trouble to last, as the tile badges do: a
+  // call's upload always starts low and ramps up, and a note at every join
+  // and every camera switch is noise.
+  const noteSinceRef = useRef<Map<string, number>>(new Map())
+  const roomFault = verdict.fault !== 'ok' && verdict.fault !== 'their-connection' ? verdict.fault : null
+  const lasting = sustainedPoor(noteSinceRef.current, new Set(roomFault ? [roomFault] : []), performance.now(), settleMs)
+  const roomNote = roomFault && lasting.has(roomFault) ? SHORT_NOTE[roomFault] : null
+
   const reasonFor = (tile: StageTile): string | null => {
     if (tile.peerId === null || !poorPeers.has(tile.peerId)) return null
     // "Could not connect" and "breaking up" are different problems with
@@ -104,11 +119,13 @@ export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, 
 
   return (
     <div className="stage" ref={stageRef}>
-      {verdict.fault !== 'ok' && verdict.fault !== 'their-connection' && (
-        // Faults that are not about one tile get one line, always visible: a
-        // person who has to go looking for this has already given up on it.
-        <div className="stage-verdict" role="status">
-          {verdict.message}
+      {roomNote && (
+        // One short line, never over the faces for long: the full account is
+        // its accessible name and tooltip. Faults about one person are badged
+        // on their own tile instead.
+        <div className="stage-verdict" role="status" aria-label={verdict.message} title={verdict.message}>
+          <span aria-hidden="true">▲ </span>
+          {roomNote}
         </div>
       )}
       {spot && main && <div className="stage-main">{view(spot, main, true)}</div>}
