@@ -150,6 +150,7 @@ export function CallPage({
           media={media}
           videos={snapshot.videos}
           onCameraFraming={(deviceId, framing) => call?.setCameraFraming(deviceId, framing)}
+          layoutKey={roomName}
         />
       </main>
       <footer className="controls">

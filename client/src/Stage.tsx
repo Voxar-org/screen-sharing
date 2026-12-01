@@ -3,6 +3,7 @@ import { FULL_FRAME, POOR_SUSTAIN_MS, classifyVideo, isPoorVideo, sustainedPoor,
 import type { Peer, RemoteDevice } from '@screen-sharing/protocol'
 import { feedOwner } from './feedViews.js'
 import { distance, IDENTITY, midpoint, panBy, panFraming, zoomAt, zoomFramingAt, type View } from './pinch.js'
+import { FreeLayout, moveTile, placeNew, resizeTile, TILE_ASPECT, type Placement, type Rect } from './freeLayout.js'
 import { fitGrid, stageTiles, type StageTile } from './stageTiles.js'
 
 const GAP = 8
@@ -23,6 +24,8 @@ interface Props {
   videos: readonly CallVideo[]
   /** Frame one of our own cameras: what everyone receives. */
   onCameraFraming: (deviceId: string, framing: Framing) => void
+  /** Whose layout this is: a free layout is kept per room. */
+  layoutKey: string
   /** How long trouble must last before a tile badges it. Injected so tests can
    *  neutralise the wait — the timing itself is covered in
    *  `lib/test/videoHealth.test.ts`, where it needs no browser. */
@@ -48,10 +51,93 @@ function useSize(ref: React.RefObject<HTMLElement | null>): { width: number; hei
  * tiles largest. Clicking a tile spotlights it: it takes the stage and the rest
  * line up beneath it.
  */
-export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, settleMs = POOR_SUSTAIN_MS }: Props) {
+export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, layoutKey, settleMs = POOR_SUSTAIN_MS }: Props) {
   const tiles = stageTiles(selfId, peers, devices, videos)
   const stageRef = useRef<HTMLDivElement>(null)
   const { width, height } = useSize(stageRef)
+
+  // Free layout: the grid until a feed is moved or sized, then where each was
+  // put, kept for the room on this device. Arrange returns to the grid.
+  const layout = useMemo(() => new FreeLayout(localStorage, layoutKey), [layoutKey])
+  const [placements, setPlacements] = useState<Map<string, Placement> | null>(() => layout.placements())
+  useEffect(() => setPlacements(layout.placements()), [layout])
+  const tileEls = useRef(new Map<string, HTMLElement>())
+  const rectFor = (p: Placement): Rect => ({ x: p.x * width, y: p.y * height, w: p.w * width, h: (p.w * width) / TILE_ASPECT })
+  const placementFor = (r: Rect, z: number): Placement => ({ x: r.x / width, y: r.y / height, w: r.w / width, z })
+  // Newcomers to a free layout go into the first place nobody is in.
+  const placed = new Map<string, Placement>(placements ?? [])
+  if (placements && width > 0) {
+    for (const tile of tiles) {
+      if (placed.has(tile.key)) continue
+      const size = { w: Math.min(320, width), h: Math.min(320, width) / TILE_ASPECT }
+      const spot = placeNew(size, [...placed.values()].map(rectFor), { w: width, h: height })
+      placed.set(tile.key, placementFor(spot, Math.max(0, ...[...placed.values()].map((p) => p.z)) + 1))
+    }
+  }
+  useEffect(() => {
+    if (placements && placed.size !== placements.size) {
+      setPlacements(placed)
+      layout.save(placed)
+    }
+  })
+
+  /** A hand on a feed's name bar or corner. */
+  const hand = useRef<{ key: string; kind: 'move' | 'size'; x: number; y: number; start: Rect; others: Rect[]; base: Map<string, Placement> } | null>(null)
+  const grab = (key: string, kind: 'move' | 'size', e: React.PointerEvent) => {
+    e.stopPropagation()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    // Into free layout from wherever the feeds are drawn now.
+    let base = placed
+    if (!placements) {
+      const stageBox = stageRef.current!.getBoundingClientRect()
+      base = new Map()
+      tiles.forEach((tile, z) => {
+        const box = tileEls.current.get(tile.key)?.getBoundingClientRect()
+        if (box) base.set(tile.key, placementFor({ x: box.left - stageBox.left, y: box.top - stageBox.top, w: box.width, h: box.height }, z))
+      })
+      setSpotKey(null)
+    }
+    const mine = base.get(key)
+    if (!mine) return
+    const top = Math.max(...[...base.values()].map((p) => p.z)) + 1
+    base = new Map(base).set(key, { ...mine, z: top })
+    hand.current = {
+      key,
+      kind,
+      x: e.clientX,
+      y: e.clientY,
+      start: rectFor(mine),
+      others: [...base].filter(([k]) => k !== key).map(([, p]) => rectFor(p)),
+      base,
+    }
+    setPlacements(base)
+  }
+  const handMove = (e: React.PointerEvent) => {
+    const h = hand.current
+    if (!h) return
+    const stage = { w: width, h: height }
+    const next =
+      h.kind === 'move'
+        ? moveTile(h.start, e.clientX - h.x, e.clientY - h.y, h.others, stage)
+        : resizeTile(h.start, e.clientX - h.x, h.others, stage)
+    setPlacements(new Map(h.base).set(h.key, placementFor(next, h.base.get(h.key)!.z)))
+  }
+  const handUp = () => {
+    if (!hand.current) return
+    hand.current = null
+    setPlacements((now) => {
+      if (now) layout.save(now)
+      return now
+    })
+  }
+  const raise = (key: string) => {
+    if (!placements) return
+    const top = Math.max(...[...placements.values()].map((p) => p.z)) + 1
+    const next = new Map(placements).set(key, { ...placements.get(key)!, z: top })
+    setPlacements(next)
+    layout.save(next)
+  }
+
   const [spotKey, setSpotKey] = useState<string | null>(null)
   const spot = tiles.find((tile) => tile.key === spotKey) ?? null
   const rest = spot ? tiles.filter((tile) => tile !== spot) : tiles
@@ -101,19 +187,26 @@ export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, 
     return verdict.peers.includes(tile.peerId) ? verdict.message : 'Breaking up'
   }
 
-  const view = (tile: StageTile, size: { width: number; height: number }, spotlit: boolean) => (
+  const view = (tile: StageTile, size: { width: number; height: number }, spotlit: boolean, at?: { x: number; y: number; z: number }) => (
     <TileView
       key={tile.key}
       tile={tile}
       width={size.width}
       height={size.height}
+      at={at}
+      register={(el) => (el ? tileEls.current.set(tile.key, el) : tileEls.current.delete(tile.key))}
+      handles={{
+        down: (kind, e) => grab(tile.key, kind, e),
+        move: handMove,
+        up: handUp,
+      }}
       speaking={media.speaking.has(tile.speakingId)}
       spotlit={spotlit}
       problem={reasonFor(tile)}
       // Our own camera: a pinch frames what everyone receives.
       camera={tile.self ? (media.localFeeds.find((feed) => feed.feedId === tile.feedId) ?? null) : null}
       onCameraFraming={onCameraFraming}
-      onClick={() => setSpotKey(spotlit ? null : tile.key)}
+      onClick={() => (placements ? raise(tile.key) : setSpotKey(spotlit ? null : tile.key))}
     />
   )
 
@@ -128,13 +221,34 @@ export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, 
           {roomNote}
         </div>
       )}
-      {spot && main && <div className="stage-main">{view(spot, main, true)}</div>}
+      {spot && main && !placements && <div className="stage-main">{view(spot, main, true)}</div>}
+      {/* One container in both layouts, so a feed being dragged out of the
+          grid is the same element when it lands: rebuilt, it would drop the
+          pointer that is dragging it. */}
       <div
-        className={spot ? 'stage-strip' : 'stage-grid'}
-        style={{ maxWidth: grid.cols * grid.width + (grid.cols - 1) * GAP, height: spot ? stripH : undefined }}
+        className={placements ? 'stage-free' : spot ? 'stage-strip' : 'stage-grid'}
+        style={placements ? undefined : { maxWidth: grid.cols * grid.width + (grid.cols - 1) * GAP, height: spot ? stripH : undefined }}
       >
-        {rest.map((tile) => view(tile, grid, false))}
+        {placements
+          ? tiles.map((tile) => {
+              const p = placed.get(tile.key)
+              if (!p) return null
+              const r = rectFor(p)
+              return view(tile, { width: r.w, height: r.h }, false, { x: r.x, y: r.y, z: p.z })
+            })
+          : rest.map((tile) => view(tile, grid, false))}
       </div>
+      {placements && (
+        <button
+          className="arrange"
+          onClick={() => {
+            layout.clear()
+            setPlacements(null)
+          }}
+        >
+          Arrange
+        </button>
+      )}
     </div>
   )
 }
@@ -143,6 +257,9 @@ function TileView({
   tile,
   width,
   height,
+  at,
+  register,
+  handles,
   speaking,
   spotlit,
   problem,
@@ -153,6 +270,15 @@ function TileView({
   tile: StageTile
   width: number
   height: number
+  /** Placed freely on the stage; absent in the grid. */
+  at: { x: number; y: number; z: number } | undefined
+  register: (el: HTMLElement | null) => void
+  /** The name bar moves the feed and the corner sizes it, in any layout. */
+  handles: {
+    down: (kind: 'move' | 'size', e: React.PointerEvent) => void
+    move: (e: React.PointerEvent) => void
+    up: () => void
+  }
   speaking: boolean
   spotlit: boolean
   problem: string | null
@@ -234,9 +360,19 @@ function TileView({
   const classes = ['stage-tile', speaking ? 'speaking' : '', spotlit ? 'spotlit' : '', tile.self ? 'self' : '']
   return (
     <button
-      ref={root}
+      ref={(el) => {
+        root.current = el
+        register(el)
+      }}
       className={classes.filter(Boolean).join(' ')}
-      style={{ width, height, '--person': tile.color } as React.CSSProperties}
+      style={
+        {
+          width,
+          height,
+          '--person': tile.color,
+          ...(at ? { position: 'absolute', left: at.x, top: at.y, zIndex: at.z } : {}),
+        } as React.CSSProperties
+      }
       onClick={() => {
         if (gesture.current.moved) {
           gesture.current.moved = false
@@ -290,10 +426,31 @@ function TileView({
           {(tile.title.trim()[0] ?? '?').toUpperCase()}
         </span>
       )}
-      <span className="tile-name">
+      <span
+        className="tile-name"
+        title="Drag to move"
+        onPointerDown={(e) => handles.down('move', e)}
+        onPointerMove={handles.move}
+        onPointerUp={handles.up}
+        onPointerCancel={handles.up}
+        // A drag that ends here is not a tap on the feed.
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+      >
         {tile.title}
         {tile.self && ' (you)'}
       </span>
+      <span
+        className="tile-resize"
+        title="Drag to resize"
+        aria-hidden="true"
+        onPointerDown={(e) => handles.down('size', e)}
+        onPointerMove={handles.move}
+        onPointerUp={handles.up}
+        onPointerCancel={handles.up}
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+      />
       {problem !== null && (
         // An icon, never hover-only and never a pill of text over the picture
         // (dndtable#93); the reason is its accessible name.

@@ -4,7 +4,7 @@ import type { CallVideo, Framing, MediaSnapshot, VideoHealth } from '@screen-sha
 import type { Peer } from '@screen-sharing/protocol'
 import { Stage } from '../../src/Stage.js'
 import { makeMedia } from './fixtures.js'
-import { centreOf, pinch, trackpadPinch } from './touch.js'
+import { centreOf, mouseDrag, pinch, trackpadPinch } from './touch.js'
 
 // The call stage in a real browser: whether a person can see who is here,
 // whether the video gets the screen, and whether trouble is visible on the
@@ -30,7 +30,7 @@ function videosOf(media: MediaSnapshot): CallVideo[] {
   ]
 }
 
-async function mount(media: MediaSnapshot, framings: Array<[string, Framing]> = [], size = { width: 800, height: 600 }, settleMs = 0) {
+async function mount(media: MediaSnapshot, framings: Array<[string, Framing]> = [], size = { width: 800, height: 600 }, settleMs = 0, layoutKey = `room-${Math.random()}`) {
   const screen = await render(
     <div style={{ ...size, display: 'flex' }}>
       <Stage
@@ -39,6 +39,7 @@ async function mount(media: MediaSnapshot, framings: Array<[string, Framing]> = 
         devices={[]}
         media={media}
         videos={videosOf(media)}
+        layoutKey={layoutKey}
         onCameraFraming={(deviceId, framing) => framings.push([deviceId, framing])}
         settleMs={settleMs}
       />
@@ -229,5 +230,79 @@ describe('pinching a video', () => {
     await pinch([{ x: x - 20, y }, { x: x + 20, y }], [{ x: x - 50, y }, { x: x + 50, y }])
     await new Promise((resolve) => setTimeout(resolve, 200))
     expect(tile('Ana').getBoundingClientRect().width).toBe(before)
+  })
+})
+
+describe('placing feeds freely', () => {
+  const rectOf = (el: HTMLElement) => {
+    const r = el.getBoundingClientRect()
+    return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }
+  }
+
+  /** Our camera and Ana's, laid out in the runner's frame (414 px wide). */
+  async function laidOut(layoutKey = `room-${Math.random()}`) {
+    const media = makeMedia(1)
+    media.remoteFeeds = [{ peerId: 'ana', mid: '0', feedId: 'ana-cam', label: 'Camera', stream: remoteStream() }]
+    const screen = await mount(media, [], { width: 380, height: 700 }, 0, layoutKey)
+    await expect.poll(() => tiles(screen).map((t) => Math.round(t.getBoundingClientRect().width))).toEqual([380, 380, 380])
+    const tile = (name: string) => tiles(screen).find((t) => t.textContent?.includes(name))!
+    return { screen, tile }
+  }
+
+  test('a feed moves by its name bar, and the others stay where they were', async () => {
+    const { tile } = await laidOut()
+    const before = { ana: rectOf(tile('Ana')), me: rectOf(tile('Tester')) }
+    await mouseDrag(tile('Ana').querySelector('.tile-name')!, 0, -60)
+    await expect.poll(() => rectOf(tile('Ana')).y).toBeLessThan(before.ana.y - 30)
+    expect(rectOf(tile('Tester'))).toEqual(before.me)
+    expect(rectOf(tile('Ana')).w).toBe(before.ana.w)
+  })
+
+  test('a feed is sized from its corner, staying 16:9', async () => {
+    const { tile } = await laidOut()
+    const before = rectOf(tile('Tester'))
+    await mouseDrag(tile('Tester').querySelector('.tile-resize')!, -120, 0)
+    await expect.poll(() => rectOf(tile('Tester')).w).toBeLessThan(before.w - 60)
+    const after = rectOf(tile('Tester'))
+    expect(after.h).toBeCloseTo((after.w * 9) / 16, -1)
+    expect([after.x, after.y]).toEqual([before.x, before.y])
+  })
+
+  test('the layout is kept for the room, and Arrange puts the grid back', async () => {
+    const key = `room-${Math.random()}`
+    const first = await laidOut(key)
+    await mouseDrag(first.tile('Ana').querySelector('.tile-name')!, 0, -60)
+    await expect.poll(() => rectOf(first.tile('Ana')).y).toBeLessThan(250)
+    const moved = rectOf(first.tile('Ana'))
+    await cleanup()
+
+    const again = await mount(
+      (() => {
+        const media = makeMedia(1)
+        media.remoteFeeds = [{ peerId: 'ana', mid: '0', feedId: 'ana-cam', label: 'Camera', stream: remoteStream() }]
+        return media
+      })(),
+      [],
+      { width: 380, height: 700 },
+      0,
+      key,
+    )
+    const ana = () => tiles(again).find((t) => t.textContent?.includes('Ana'))!
+    await expect.poll(() => rectOf(ana())).toEqual(moved)
+
+    again.getByRole('button', { name: 'Arrange' }).element().dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await expect.poll(() => tiles(again).map((t) => Math.round(t.getBoundingClientRect().width))).toEqual([380, 380, 380])
+    await expect.element(again.getByRole('button', { name: 'Arrange' })).not.toBeInTheDocument()
+  })
+
+  test('fingers on the picture still zoom it: they never move the feed', async () => {
+    const { tile } = await laidOut()
+    await mouseDrag(tile('Ana').querySelector('.tile-name')!, 0, -40)
+    await expect.poll(() => tile('Ana').style.position || getComputedStyle(tile('Ana')).position).toBe('absolute')
+    const placed = rectOf(tile('Ana'))
+    const { x, y } = await centreOf(tile('Ana'))
+    await pinch([{ x: x - 20, y }, { x: x + 20, y }], [{ x: x - 70, y }, { x: x + 70, y }])
+    await expect.poll(() => new DOMMatrix(getComputedStyle(tile('Ana').querySelector('.tile-video')!).transform).a).toBeGreaterThan(1.5)
+    expect(rectOf(tile('Ana'))).toEqual(placed)
   })
 })

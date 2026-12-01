@@ -55,3 +55,15 @@ export async function centreOf(el: Element): Promise<Point> {
   const r = el.getBoundingClientRect()
   return (await frameMapping())({ x: r.left + r.width / 2, y: r.top + r.height / 2 })
 }
+
+/** A mouse press at an element's centre, moved by (dx, dy) page pixels in
+ *  steps, released. */
+export async function mouseDrag(el: Element, dx: number, dy: number, steps = 6) {
+  const from = await centreOf(el)
+  await cdp().send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y })
+  await cdp().send('Input.dispatchMouseEvent', { type: 'mousePressed', x: from.x, y: from.y, button: 'left', buttons: 1, clickCount: 1 })
+  for (let i = 1; i <= steps; i++) {
+    await cdp().send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x + (dx * i) / steps, y: from.y + (dy * i) / steps, button: 'left', buttons: 1 })
+  }
+  await cdp().send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: from.x + dx, y: from.y + dy, button: 'left', buttons: 0, clickCount: 1 })
+}
