@@ -54,7 +54,8 @@ export function isMirrored(peerId: string | null, facing: Facing): boolean {
  * `box` is the element as laid out on screen, zoom and all.
  */
 export function drawnWidth(box: { width: number; height: number }, videoWidth: number, videoHeight: number, fit: string): number {
-  if (videoWidth <= 0 || videoHeight <= 0) return box.width
+  // Stretched to the box: as wide as it.
+  if (fit === 'fill' || videoWidth <= 0 || videoHeight <= 0) return box.width
   const scale = fit === 'contain' ? Math.min(box.width / videoWidth, box.height / videoHeight) : Math.max(box.width / videoWidth, box.height / videoHeight)
   return videoWidth * scale
 }
@@ -91,7 +92,8 @@ export class VideoElements {
     devices: readonly RemoteDevice[],
   ): CallVideo[] {
     const wanted = [
-      // Our own camera plays the camera itself, framed by CSS (below).
+      // Our own camera plays the camera itself; the page shows the region
+      // `crop` says is sent, by laying the element out.
       ...local.map((feed) => ({
         key: `self/${feed.feedId}`,
         peerId: null,
@@ -124,7 +126,15 @@ export class VideoElements {
       videos.length === this.last.length &&
       videos.every((v, i) => {
         const was = this.last[i]
-        return was.key === v.key && was.video === v.video && was.name === v.name && was.label === v.label && was.mirrored === v.mirrored
+        return (
+          was.key === v.key &&
+          was.video === v.video &&
+          was.name === v.name &&
+          was.label === v.label &&
+          was.mirrored === v.mirrored &&
+          // Another camera in the same feed: its own crop.
+          was.crop === v.crop
+        )
       })
     if (!same) this.last = videos
     return this.last
@@ -151,9 +161,9 @@ export class VideoElements {
     let timer: ReturnType<typeof setTimeout> | null = null
     let every: ReturnType<typeof setInterval> | null = null
     if (peerId !== null) {
-      // Measured as drawn on screen: a page that zooms into a video with a CSS
-      // transform needs a larger picture, and the element's own size does not
-      // change for it — nor does anything fire. So it is also measured once a
+      // Measured as drawn on screen, the clipped part included: a page that
+      // zooms in draws it larger. A size inherited from an ancestor can
+      // change with nothing firing here, so it is also measured once a
       // second; repeats within 10% are never sent.
       const report = () => {
         const box = video.getBoundingClientRect()

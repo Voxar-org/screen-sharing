@@ -203,8 +203,11 @@ interface Camera {
   stream: MediaStream
   track: MediaStreamTrack
   framing: Framing
-  /** Drawing the cropped region, while there is any crop left after the
-   *  camera's own zoom. */
+  /** The region of the camera's picture that is sent, as its own zoom
+   *  catches up: one function per camera, so a page can tell a new camera
+   *  from the same one reframed. */
+  crop: () => Framing
+  /** Drawing the crop, for as long as the camera is framed at all. */
   framed: FramedLike | null
   /** The camera's own zoom range, and its zoom when it started — framing is
    *  relative to that view, never wider. Null range: it cannot zoom. */
@@ -250,6 +253,10 @@ export class MediaSession {
   private lastCameraStart = 0
   /** The identity of the one camera feed, on a device that runs one at a time. */
   private soleFeedKey: string | null = null
+  /** The camera started last, and how many camera requests have been made:
+   *  a switch answered after a newer one was asked for is dropped. */
+  private lastStarted: Camera | null = null
+  private cameraRequest = 0
   private feedRegistry = new FeedRegistry<MediaStream>()
   private analysers = new Map<string, AnalyserNode>()
   /** The source feeding each analyser, disconnected when it is replaced or its
@@ -512,6 +519,8 @@ export class MediaSession {
     // renegotiation, so nobody's window is rebuilt. The old camera stops
     // first, so the device is free for the new one rather than muting it.
     const replacing = this.snapshot.oneCameraAtATime ? [...this.cameras.values()][0] : undefined
+    // Tap after tap: only the last camera asked for is switched to.
+    const request = ++this.cameraRequest
     if (replacing) {
       for (const other of [...this.cameras.values()].slice(1)) this.disableCamera(other.deviceId)
       replacing.framed?.stop()
@@ -529,6 +538,7 @@ export class MediaSession {
         },
       })
     let stream: MediaStream
+    const superseded = () => replacing !== undefined && request !== this.cameraRequest
     try {
       stream = await open().catch(async (first: unknown) => {
         // Switching: the camera just let go may still be busy. Once more,
@@ -538,6 +548,8 @@ export class MediaSession {
         return open()
       })
     } catch {
+      // A later switch has taken over: it owns the feed now.
+      if (superseded()) return
       // The camera being replaced is already stopped: its feed goes too.
       if (replacing) this.disableCamera(replacing.deviceId)
       // Device gone or refused; forget it so we stop retrying on rejoin. The
@@ -553,7 +565,7 @@ export class MediaSession {
     const realId = track.getSettings().deviceId || deviceId || `cam-${this.cameras.size + 1}`
     // Turned off while the new camera opened: nothing to switch any more.
     const gone = replacing && this.cameras.get(replacing.deviceId) !== replacing
-    if (this.stopped || gone || (this.cameras.has(realId) && this.cameras.get(realId) !== replacing)) {
+    if (this.stopped || gone || superseded() || (this.cameras.has(realId) && this.cameras.get(realId) !== replacing)) {
       stream.getTracks().forEach((t) => t.stop())
       return
     }
@@ -576,6 +588,7 @@ export class MediaSession {
       stream,
       track,
       framing: FULL_FRAME,
+      crop: () => residualFraming(camera.framing, opticalNow(camera)),
       framed: null,
       zoomRange,
       baseZoom,
@@ -598,6 +611,7 @@ export class MediaSession {
     }
     if (this.snapshot.oneCameraAtATime) this.soleFeedKey = camera.feedKey
     this.lastCameraStart = Date.now()
+    this.lastStarted = camera
     this.watchTakeover(camera)
     // Persist id AND label AND the stable key: ids rotate between browser
     // sessions (Safari by design); the label re-resolves the device and the
@@ -628,6 +642,9 @@ export class MediaSession {
     })
     camera.track.addEventListener('mute', () => {
       if (this.stopped || this.cameras.get(camera.deviceId) !== camera) return
+      // Only a camera another one started after: the one just started has
+      // taken nothing over by muting (iOS can mute a camera as it settles).
+      if (camera === this.lastStarted) return
       if (Date.now() - this.lastCameraStart > TAKEOVER_WINDOW_MS) return
       this.disableCamera(camera.deviceId)
       this.update({ oneCameraAtATime: true })
@@ -807,7 +824,13 @@ export class MediaSession {
   }
 
   private refreshDevices = async () => {
-    const devices = await navigator.mediaDevices.enumerateDevices()
+    let devices: MediaDeviceInfo[]
+    try {
+      devices = await navigator.mediaDevices.enumerateDevices()
+    } catch {
+      // The lists stay as they were; the next device change tries again.
+      return
+    }
     if (this.stopped) return
     this.update({
       mics: devices.filter((d) => d.kind === 'audioinput'),
@@ -941,7 +964,7 @@ export class MediaSession {
         stream: c.framed?.stream ?? c.stream,
         framing: c.framing,
         camera: c.stream,
-        crop: () => residualFraming(c.framing, opticalNow(c)),
+        crop: c.crop,
         maxFraming: maxOptical(c) * MAX_FRAMING_SCALE,
         minFraming: minOptical(c),
         facing: facingOf(c.track.getSettings().facingMode, c.label),

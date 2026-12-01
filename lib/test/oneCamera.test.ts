@@ -164,3 +164,41 @@ describe("a phone's one feed", () => {
     session.stop()
   })
 })
+
+describe('switching, tap after tap', () => {
+  test('the last camera asked for is the one that stays on', async () => {
+    const { session, cameras } = startedSession(IPHONE)
+    await session.enableCamera('cam-1')
+    const second = session.enableCamera('cam-2')
+    const third = session.enableCamera('cam-3')
+    await Promise.all([second, third])
+    expect(session.getSnapshot().localFeeds.map((f) => f.deviceId)).toEqual(['cam-3'])
+    expect(cameras.get('cam-2')?.stopped ?? true).toBe(true)
+    session.stop()
+  })
+
+  test('the camera just switched to is never taken for one taken over, if it mutes', async () => {
+    vi.useFakeTimers()
+    const { session, cameras } = startedSession()
+    await session.enableCamera('cam-1')
+    await session.enableCamera('cam-2')
+    cameras.get('cam-2')!.mute()
+    expect(session.getSnapshot().localFeeds.map((f) => f.deviceId)).toEqual(['cam-1', 'cam-2'])
+    session.stop()
+  })
+})
+
+describe('what our own feed says to show', () => {
+  test('one crop per camera, the same until the camera changes', async () => {
+    const { session } = startedSession(IPHONE)
+    await session.enableCamera('cam-1')
+    const first = session.getSnapshot().localFeeds[0].crop
+    session.setCameraFraming('cam-1', { scale: 2, cx: 0.5, cy: 0.5 })
+    expect(session.getSnapshot().localFeeds[0].crop).toBe(first)
+    await session.enableCamera('cam-2')
+    const after = session.getSnapshot().localFeeds[0].crop
+    expect(after).not.toBe(first)
+    expect(after()).toEqual({ scale: 1, cx: 0.5, cy: 0.5 })
+    session.stop()
+  })
+})

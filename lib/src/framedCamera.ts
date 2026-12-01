@@ -45,6 +45,12 @@ export class FramedCamera implements FramedLike {
     this.timer = setInterval(() => {
       const { videoWidth: w, videoHeight: h } = this.source
       if (w === 0 || h === 0) return
+      // The camera's own size, followed as it changes (a phone turning): a
+      // canvas of the old shape would draw the crop stretched.
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w
+        canvas.height = h
+      }
       const { sx, sy, sw, sh } = cropRect(crop(), w, h)
       ctx.drawImage(this.source, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height)
     }, 1000 / fps)

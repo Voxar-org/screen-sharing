@@ -26,3 +26,7 @@ describe('how wide the picture is drawn', () => {
     expect(drawnWidth({ width: 320, height: 180 }, 0, 0, 'cover')).toBe(320)
   })
 })
+
+test('a picture stretched to its box is drawn as wide as the box', () => {
+  expect(drawnWidth({ width: 300, height: 300 }, 1280, 720, 'fill')).toBe(300)
+})
