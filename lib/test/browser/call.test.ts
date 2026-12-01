@@ -159,6 +159,11 @@ describe('framing what you send', () => {
     ann.setCameraFraming(camera.deviceId, { scale: 2, cx: 0.25, cy: 0.25 })
     await expect.poll(() => ann.getSnapshot().media.localFeeds[0].framing).toEqual({ scale: 2, cx: 0.25, cy: 0.25 })
     await expect.poll(fromCamera).toBe(false)
+    // Ann's own tile plays the camera itself, moved and clipped by CSS to the
+    // same region: nothing drawn in between, so nothing there to blank it.
+    const mine = ann.getSnapshot().videos.find((v) => v.peerId === null)!.video
+    expect(mine.srcObject).toBe(camera.stream)
+    await expect.poll(() => mine.style.transform).toBe('scaleX(-1) scale(2) translate(25%, 25%)')
     // Bob receives the framed picture, on the same feed.
     await expect.poll(() => topRightGreen(bobsView), { timeout: 10_000 }).toBeLessThan(180)
 

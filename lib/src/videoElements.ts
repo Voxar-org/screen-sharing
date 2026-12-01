@@ -1,4 +1,5 @@
 import type { Peer, RemoteDevice } from '@screen-sharing/protocol'
+import { FULL_FRAME as FULL, type Framing } from './framing.js'
 import type { LocalFeed } from './mediaSession.js'
 import type { RemoteFeed } from './videoFeeds.js'
 
@@ -50,6 +51,20 @@ export function drawnWidth(box: { width: number; height: number }, videoWidth: n
   return videoWidth * scale
 }
 
+/**
+ * The CSS that shows a framed region of our own camera on the camera itself:
+ * moved to the middle, then enlarged (the element clips it), and mirrored last
+ * when it faces us. Nothing drawn in between, so it follows the fingers at
+ * once and nothing in the crop pipeline can blank it.
+ */
+export function previewTransform(crop: Framing, mirrored: boolean): string {
+  const pct = (n: number) => `${Math.round(n * 100000) / 1000}%`
+  const parts: string[] = []
+  if (mirrored) parts.push('scaleX(-1)')
+  if (crop.scale !== 1) parts.push(`scale(${crop.scale})`, `translate(${pct(0.5 - crop.cx)}, ${pct(0.5 - crop.cy)})`)
+  return parts.join(' ')
+}
+
 /** Who a media peer is, in words: a person, or a person's paired device. */
 export function nameOf(peerId: string, peers: readonly Peer[], devices: readonly RemoteDevice[]): string {
   const peer = peers.find((p) => p.id === peerId)
@@ -68,7 +83,10 @@ export function nameOf(peerId: string, peers: readonly Peer[], devices: readonly
  * device pixels, so the sender encodes no larger than what is shown.
  */
 export class VideoElements {
-  private entries = new Map<string, { video: HTMLVideoElement; stop: () => void }>()
+  private entries = new Map<string, { video: HTMLVideoElement; stop: () => void; frame: () => void }>()
+  /** Our own cameras' framing follows the camera's own zoom as it catches up,
+   *  which fires nothing: re-applied a few times a second. */
+  private framer: ReturnType<typeof setInterval> | null = null
   private last: CallVideo[] = []
 
   constructor(private readonly reportViewSize: (peerId: string, feedId: string, width: number) => void) {}
@@ -82,6 +100,7 @@ export class VideoElements {
     devices: readonly RemoteDevice[],
   ): CallVideo[] {
     const wanted = [
+      // Our own camera plays the camera itself, framed by CSS (below).
       ...local.map((feed) => ({
         key: `self/${feed.feedId}`,
         peerId: null,
@@ -89,7 +108,8 @@ export class VideoElements {
         name: selfId ? nameOf(selfId, peers, devices) : '',
         label: feed.label,
         mirrored: isMirrored(null, feed.facing),
-        stream: feed.stream,
+        stream: feed.camera,
+        crop: feed.crop,
       })),
       ...remote.map((feed) => ({
         key: `${feed.peerId}/${feed.feedId}`,
@@ -99,6 +119,7 @@ export class VideoElements {
         label: feed.label,
         mirrored: false,
         stream: feed.stream,
+        crop: null,
       })),
     ]
     const keys = new Set(wanted.map((w) => w.key))
@@ -107,9 +128,14 @@ export class VideoElements {
       entry.stop()
       this.entries.delete(key)
     }
-    const videos = wanted.map(({ stream, ...rest }) => {
+    const videos = wanted.map(({ stream, crop, ...rest }) => {
       const video = this.element(rest.key, rest.peerId, rest.feedId, stream)
-      video.style.transform = rest.mirrored ? 'scaleX(-1)' : ''
+      const entry = this.entries.get(rest.key)!
+      entry.frame = () => {
+        const transform = previewTransform(crop ? crop() : FULL, rest.mirrored)
+        if (video.style.transform !== transform) video.style.transform = transform
+      }
+      entry.frame()
       return { ...rest, video }
     })
     const same =
@@ -119,10 +145,17 @@ export class VideoElements {
         return was.key === v.key && was.video === v.video && was.name === v.name && was.label === v.label && was.mirrored === v.mirrored
       })
     if (!same) this.last = videos
+    if (local.length > 0 && !this.framer) this.framer = setInterval(() => this.entries.forEach((e) => e.frame()), 100)
+    if (local.length === 0 && this.framer) {
+      clearInterval(this.framer)
+      this.framer = null
+    }
     return this.last
   }
 
   stop(): void {
+    if (this.framer) clearInterval(this.framer)
+    this.framer = null
     for (const entry of this.entries.values()) entry.stop()
     this.entries.clear()
     this.last = []
@@ -164,6 +197,7 @@ export class VideoElements {
     }
     this.entries.set(key, {
       video,
+      frame: () => {},
       stop: () => {
         observer?.disconnect()
         if (timer) clearTimeout(timer)

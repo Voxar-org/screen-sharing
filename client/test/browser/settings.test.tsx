@@ -49,7 +49,7 @@ describe('picking a camera', () => {
     const stream = new MediaStream()
     const { calls, screen } = mount({
       oneCameraAtATime: true,
-      localFeeds: [{ feedId: 'f', deviceId: 'front', label: 'FaceTime HD Camera', stream, framing: FULL_FRAME, maxFraming: 5, minFraming: 1, facing: null }],
+      localFeeds: [{ feedId: 'f', deviceId: 'front', label: 'FaceTime HD Camera', stream, camera: stream, crop: () => FULL_FRAME, framing: FULL_FRAME, maxFraming: 5, minFraming: 1, facing: null }],
     })
     const picker = (await screen).getByRole('combobox', { name: 'Camera' })
     await expect.element(picker).toHaveValue('front')
@@ -73,7 +73,7 @@ describe('picking a camera', () => {
     const { screen } = mount({
       oneCameraAtATime: true,
       cameras: iphone,
-      localFeeds: [{ feedId: 'f', deviceId: 'Back Ultra Wide Camera', label: 'Back Ultra Wide Camera', stream: new MediaStream(), framing: FULL_FRAME, maxFraming: 5, minFraming: 1, facing: null }],
+      localFeeds: [{ feedId: 'f', deviceId: 'Back Ultra Wide Camera', label: 'Back Ultra Wide Camera', stream: new MediaStream(), camera: new MediaStream(), crop: () => FULL_FRAME, framing: FULL_FRAME, maxFraming: 5, minFraming: 1, facing: null }],
     })
     await expect.element((await screen).getByRole('combobox', { name: 'Camera' })).toHaveValue('Back Triple Camera')
   })

@@ -21,6 +21,7 @@ export function makeMedia(feedCount = 2): MediaSnapshot {
       ctx.fillStyle = i % 2 === 0 ? '#3a5a7a' : '#7a3a5a'
       ctx.fillRect(0, 0, canvas.width, canvas.height)
     }
+    const stream = canvas.captureStream(1)
     localFeeds.push({
       feedId: `cam${i}`,
       deviceId: `device-cam${i}`,
@@ -29,7 +30,9 @@ export function makeMedia(feedCount = 2): MediaSnapshot {
       minFraming: 1,
       facing: null,
       label: `Camera ${i + 1}`,
-      stream: canvas.captureStream(1),
+      stream,
+      camera: stream,
+      crop: () => FULL_FRAME,
     })
   }
   return { ...IDLE_MEDIA, status: 'on', speaking: new Set(), localFeeds }

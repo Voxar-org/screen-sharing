@@ -44,6 +44,12 @@ export interface LocalFeed {
   stream: MediaStream
   /** What part of the camera is sent; the whole picture unless framed. */
   framing: Framing
+  /** The camera itself, for our own tile, and the crop still left after its
+   *  own zoom, asked as the zoom catches up: the tile shows the framed region
+   *  by moving and clipping the camera (see `previewTransform`). `stream` is
+   *  what is sent. */
+  camera: MediaStream
+  crop: () => Framing
   /** How far it frames: in, its own optical zoom times a crop on top; out,
    *  as wide as its own zoom goes (below 1 where it starts zoomed in). */
   maxFraming: number
@@ -895,6 +901,8 @@ export class MediaSession {
         label: c.label,
         stream: c.framed?.stream ?? c.stream,
         framing: c.framing,
+        camera: c.stream,
+        crop: () => residualFraming(c.framing, opticalNow(c)),
         maxFraming: maxOptical(c) * MAX_FRAMING_SCALE,
         minFraming: minOptical(c),
         facing: facingOf(c.track.getSettings().facingMode, c.label),
