@@ -3,7 +3,8 @@ import { FULL_FRAME, POOR_SUSTAIN_MS, classifyVideo, isPoorVideo, sustainedPoor,
 import type { Peer, RemoteDevice } from '@screen-sharing/protocol'
 import { lensButtons, type LensButton } from './cameraChoices.js'
 import { feedOwner } from './feedViews.js'
-import { distance, IDENTITY, midpoint, panBy, panFraming, zoomAt, zoomFramingAt, type View } from './pinch.js'
+import { distance, midpoint, panFraming, zoomFramingAt } from './pinch.js'
+import { coverLayout, fitLayout, panView, zoomViewAt, type Box } from './videoLayout.js'
 import { FreeLayout, moveTile, placeNew, resizeTile, TILE_ASPECT, type Placement, type Rect } from './freeLayout.js'
 import { fitGrid, stageTiles, type StageTile } from './stageTiles.js'
 
@@ -305,9 +306,30 @@ function TileView({
   }, [tile.video])
 
   const root = useRef<HTMLDivElement>(null)
+  // The picture's own shape, from the element once it knows it.
+  const [aspect, setAspect] = useState(16 / 9)
+  useEffect(() => {
+    const video = tile.video
+    if (!video) return
+    const read = () => {
+      if (video.videoWidth > 0 && video.videoHeight > 0) setAspect(video.videoWidth / video.videoHeight)
+    }
+    read()
+    video.addEventListener('loadedmetadata', read)
+    video.addEventListener('resize', read)
+    return () => {
+      video.removeEventListener('loadedmetadata', read)
+      video.removeEventListener('resize', read)
+    }
+  }, [tile.video])
+
+  // Our own tile shows what is sent, all of it: fitted inside the tile at the
+  // picture's own shape. So does a spotlit one. Everyone else's fills its tile,
+  // and slides and zooms on this screen only.
+  const fit = camera !== null || spotlit
   // Pinching our own camera frames what it sends, so everyone receives it;
-  // pinching anyone else's zooms only our view of it.
-  const [view, setView] = useState<View>(IDENTITY)
+  // pinching anyone else's changes only our view of it.
+  const [view, setView] = useState<Framing>(FULL_FRAME)
   const gesture = useRef({
     points: new Map<number, { x: number; y: number }>(),
     /** A pinch or pan happened: the click that ends it is not a click. */
@@ -316,42 +338,64 @@ function TileView({
      *  snapshot catching up. */
     framing: FULL_FRAME,
   })
+  // The region of our camera actually sent follows its own zoom as that
+  // catches up, which fires nothing: read a few times a second while framed.
+  const [, tick] = useState(0)
+  useEffect(() => {
+    if (!camera || camera.framing === FULL_FRAME) return
+    const timer = setInterval(() => tick((n) => n + 1), 100)
+    return () => clearInterval(timer)
+  }, [camera, camera?.framing])
+
+  const tileSize = { w: width, h: height }
+  const shown = camera ? tile.crop() : view
+  const layout: { box: Box; video: Box } = fit
+    ? fitLayout(tileSize, aspect, shown)
+    : { box: { left: 0, top: 0, width, height }, video: coverLayout(tileSize, aspect, view) }
 
   const local = (e: { clientX: number; clientY: number }) => {
     const r = root.current!.getBoundingClientRect()
     return { x: e.clientX - r.left, y: e.clientY - r.top }
   }
-  const size = () => ({ w: root.current!.clientWidth, h: root.current!.clientHeight })
-  /** Where on the tile, as fractions of it, in the camera's own left/right:
-   *  a mirrored picture swaps them. */
+  /** Where on the picture, as fractions of the box it is shown in, in the
+   *  picture's own left/right: a mirrored picture swaps them. */
   const fraction = (p: { x: number; y: number }) => {
-    const { w, h } = size()
-    return { u: tile.mirrored ? 1 - p.x / w : p.x / w, v: p.y / h }
+    const { box } = layout
+    const u = (p.x - box.left) / box.width
+    return { u: tile.mirrored ? 1 - u : u, v: (p.y - box.top) / box.height }
   }
   const frame = (next: Framing) => {
     gesture.current.framing = next
     if (camera) onCameraFraming(camera.deviceId, next)
   }
   const zoomBy = (factor: number, focus: { x: number; y: number }) => {
-    if (camera) {
-      const { u, v } = fraction(focus)
-      // The camera's own zoom first where it has one (it never switches
-      // camera), then a crop for the rest.
-      frame(zoomFramingAt(gesture.current.framing, factor, u, v, camera.maxFraming, camera.minFraming))
-    } else if (tile.video) {
-      setView((v) => zoomAt(v, factor, focus, size()))
-    }
+    if (!tile.video) return
+    const { u, v } = fraction(focus)
+    // Our camera: its own zoom first where it has one (it never switches
+    // camera), then a crop for the rest.
+    if (camera) frame(zoomFramingAt(gesture.current.framing, factor, u, v, camera.maxFraming, camera.minFraming))
+    else if (fit) setView((now) => zoomFramingAt(now, factor, u, v))
+    else setView((now) => zoomViewAt(now, factor, focus.x / width, focus.y / height, tileSize, aspect))
   }
-  const drag = (before: { x: number; y: number }, now: { x: number; y: number }) => {
-    if (camera) {
+  /** One finger: true when it moved the picture. */
+  const drag = (before: { x: number; y: number }, now: { x: number; y: number }): boolean => {
+    if (!tile.video) return false
+    if (fit) {
+      const zoomedIn = camera ? camera.framing.scale > 1 : view.scale > 1
+      if (!zoomedIn) return false
       const a = fraction(before)
       const b = fraction(now)
-      frame(panFraming(gesture.current.framing, b.u - a.u, b.v - a.v, camera.maxFraming, camera.minFraming))
-    } else {
-      setView((v) => panBy(v, now.x - before.x, now.y - before.y, size()))
+      if (camera) frame(panFraming(gesture.current.framing, b.u - a.u, b.v - a.v, camera.maxFraming, camera.minFraming))
+      else setView((v) => panFraming(v, b.u - a.u, b.v - a.v))
+      return true
     }
+    // Filling its tile, a picture of another shape overflows it: slide to the
+    // part it cuts off, at 1× too.
+    const next = panView(view, (now.x - before.x) / width, (now.y - before.y) / height, tileSize, aspect)
+    if (next === view || (next.cx === view.cx && next.cy === view.cy && next.scale === view.scale)) return false
+    setView(next)
+    return true
   }
-  const zoomed = camera ? camera.framing.scale > 1 : view.scale > 1
 
   // A trackpad pinch arrives as a wheel with ctrl held. Bound by hand: React's
   // wheel listener is passive, and only a non-passive one may stop the page
@@ -394,7 +438,7 @@ function TileView({
       }}
       onDoubleClick={() => {
         if (camera) frame(FULL_FRAME)
-        else setView(IDENTITY)
+        else setView(FULL_FRAME)
       }}
       onPointerDown={(e) => {
         const g = gesture.current
@@ -421,9 +465,8 @@ function TileView({
             g.moved = true
             zoomBy(distance(now, other) / was, midpoint(now, other))
           }
-        } else if (others.length === 0 && zoomed && distance(before, now) > 0) {
+        } else if (others.length === 0 && distance(before, now) > 0 && drag(before, now)) {
           g.moved = true
-          drag(before, now)
         }
       }}
       onPointerUp={(e) => void gesture.current.points.delete(e.pointerId)}
@@ -444,11 +487,24 @@ function TileView({
       title={spotlit ? 'Back to everyone' : 'Spotlight'}
     >
       {tile.video ? (
+        // Laid out, never transformed: a size and a position, the frame
+        // clipping the rest. Mirroring is the frame's, not the video's.
         <span
-          className="tile-video"
-          ref={holder}
-          style={view === IDENTITY ? undefined : { transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
-        />
+          className="tile-frame"
+          style={{
+            left: layout.box.left,
+            top: layout.box.top,
+            width: layout.box.width,
+            height: layout.box.height,
+            transform: tile.mirrored ? 'scaleX(-1)' : undefined,
+          }}
+        >
+          <span
+            className="tile-video"
+            ref={holder}
+            style={{ left: layout.video.left, top: layout.video.top, width: layout.video.width, height: layout.video.height }}
+          />
+        </span>
       ) : (
         <span className="avatar" aria-hidden="true">
           {(tile.title.trim()[0] ?? '?').toUpperCase()}

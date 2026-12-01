@@ -1,10 +1,10 @@
 import { cleanup, render } from 'vitest-browser-react'
 import { afterEach, describe, expect, test } from 'vitest'
-import type { CallVideo, Framing, MediaSnapshot, VideoHealth } from '@screen-sharing/lib'
+import { FULL_FRAME, type CallVideo, type Framing, type MediaSnapshot, type VideoHealth } from '@screen-sharing/lib'
 import type { Peer } from '@screen-sharing/protocol'
 import { Stage } from '../../src/Stage.js'
 import { makeMedia } from './fixtures.js'
-import { centreOf, mouseDrag, pinch, trackpadPinch } from './touch.js'
+import { centreOf, mouseDrag, pinch, swipe, trackpadPinch } from './touch.js'
 
 // The call stage in a real browser: whether a person can see who is here,
 // whether the video gets the screen, and whether trouble is visible on the
@@ -25,8 +25,8 @@ const remoteStream = () => makeMedia(1).localFeeds[0].stream
 function videosOf(media: MediaSnapshot): CallVideo[] {
   const element = (stream: MediaStream) => Object.assign(document.createElement('video'), { srcObject: stream, muted: true, autoplay: true })
   return [
-    ...media.localFeeds.map((f) => ({ key: `self/${f.feedId}`, peerId: null, feedId: f.feedId, name: '', label: f.label, mirrored: true, video: element(f.stream) })),
-    ...media.remoteFeeds.map((f) => ({ key: `${f.peerId}/${f.feedId}`, peerId: f.peerId, feedId: f.feedId, name: '', label: f.label, mirrored: false, video: element(f.stream) })),
+    ...media.localFeeds.map((f) => ({ key: `self/${f.feedId}`, peerId: null, feedId: f.feedId, name: '', label: f.label, mirrored: true, crop: f.crop, video: element(f.stream) })),
+    ...media.remoteFeeds.map((f) => ({ key: `${f.peerId}/${f.feedId}`, peerId: f.peerId, feedId: f.feedId, name: '', label: f.label, mirrored: false, crop: () => FULL_FRAME, video: element(f.stream) })),
   ]
 }
 
@@ -176,7 +176,9 @@ describe('what a person sees when video goes bad', () => {
 })
 
 describe('pinching a video', () => {
-  const scaleOf = (tile: HTMLElement) => new DOMMatrix(getComputedStyle(tile.querySelector('.tile-video')!).transform).a
+  /** How far a video is zoomed on screen: its drawn width over its tile's (the
+   *  pictures and tiles here are both 16:9). */
+  const scaleOf = (tile: HTMLElement) => tile.querySelector('video')!.getBoundingClientRect().width / tile.getBoundingClientRect().width
 
   /** Ana sending a camera, and our own. */
   async function withCameras() {
@@ -220,8 +222,8 @@ describe('pinching a video', () => {
     const [deviceId, framing] = framings.at(-1)!
     expect(deviceId).toBe('device-cam0')
     expect(framing.cx).toBeLessThan(0.5)
-    // Not a zoom of the picture on top of it: the camera feed itself is framed.
-    expect(scaleOf(tile('Tester'))).toBe(1)
+    // Shown as a region of the camera itself, laid out, never transformed.
+    expect(getComputedStyle(tile('Tester').querySelector('video')!).transform).toBe('none')
   })
 
   test('a finger whose lifting never arrived does not break every pinch after it', async () => {
@@ -234,6 +236,33 @@ describe('pinching a video', () => {
     const { x, y } = await centreOf(tile('Ana'))
     await pinch([{ x: x - 20, y }, { x: x + 20, y }], [{ x: x - 80, y }, { x: x + 80, y }])
     await expect.poll(() => scaleOf(tile('Ana'))).toBeGreaterThan(2)
+  })
+
+  test('one finger on your zoomed-in camera pans what is sent', async () => {
+    // The Stage is given framings; the call would hand the newest back as
+    // the camera's own. Here the newest is fed back by hand.
+    const media = makeMedia(1)
+    media.remoteFeeds = [{ peerId: 'ana', mid: '0', feedId: 'ana-cam', label: 'Camera', stream: remoteStream() }]
+    const framings: Array<[string, Framing]> = []
+    const screen = await mount(media, framings, { width: 380, height: 700 })
+    await expect.poll(() => tiles(screen).map((t) => Math.round(t.getBoundingClientRect().width))).toEqual([380, 380, 380])
+    const mine = () => tiles(screen).find((t) => t.textContent?.includes('Tester'))!
+    const { x, y } = await centreOf(mine())
+    await pinch([{ x: x - 15, y }, { x: x + 15, y }], [{ x: x - 60, y }, { x: x + 60, y }])
+    await expect.poll(() => framings.at(-1)?.[1].scale ?? 0).toBeGreaterThan(2)
+    const zoomed = framings.at(-1)![1]
+    media.localFeeds[0].framing = zoomed
+    await screen.rerender(
+      <div style={{ width: 380, height: 700, display: 'flex' }}>
+        <Stage selfId="p1" peers={peers} devices={[]} media={{ ...media }} videos={videosOf(media)} onCameraFraming={(d, f) => framings.push([d, f])} onSwitchCamera={() => {}} layoutKey="pan" settleMs={0} />
+      </div>,
+    )
+    const count = framings.length
+    await swipe({ x, y }, { x: x + 60, y })
+    await expect.poll(() => framings.length).toBeGreaterThan(count)
+    // A mirrored front camera: a finger moving right shows more of what is to
+    // the camera's right, so the centre moves that way.
+    expect(framings.at(-1)![1].cx).not.toBeCloseTo(zoomed.cx, 3)
   })
 
   test('a pinch is not a click: the tile is not spotlit by it', async () => {
@@ -316,7 +345,7 @@ describe('placing feeds freely', () => {
     const placed = rectOf(tile('Ana'))
     const { x, y } = await centreOf(tile('Ana'))
     await pinch([{ x: x - 20, y }, { x: x + 20, y }], [{ x: x - 70, y }, { x: x + 70, y }])
-    await expect.poll(() => new DOMMatrix(getComputedStyle(tile('Ana').querySelector('.tile-video')!).transform).a).toBeGreaterThan(1.5)
+    await expect.poll(() => tile('Ana').querySelector('video')!.getBoundingClientRect().width / tile('Ana').getBoundingClientRect().width).toBeGreaterThan(1.5)
     expect(rectOf(tile('Ana'))).toEqual(placed)
   })
 })
@@ -345,5 +374,61 @@ describe("your own camera's lenses", () => {
     const screen = await mount(makeMedia(1))
     await expect.poll(() => screen.container.querySelectorAll('.stage-tile').length).toBeGreaterThan(0)
     expect(screen.container.querySelector('.lens-buttons')).toBeNull()
+  })
+})
+
+describe('how a picture sits in its tile', () => {
+  const rect = (el: Element) => el.getBoundingClientRect()
+
+  /** Our camera and Ana's, each placed as a square tile. */
+  async function squares() {
+    const key = `room-${Math.random()}`
+    localStorage.setItem(
+      `screen-sharing:layout:${key}`,
+      JSON.stringify({
+        'ana/ana-cam': { x: 0, y: 0, w: 1, h: 0.5, z: 1 },
+        'p1/cam0': { x: 0, y: 0.5, w: 1, h: 0.5, z: 2 },
+        // Bo, a corner out of the way: a newcomer on a full stage lands on top.
+        'bo/person': { x: 0.75, y: 0.9, w: 0.25, h: 0.1, z: 3 },
+      }),
+    )
+    const media = makeMedia(1)
+    media.remoteFeeds = [{ peerId: 'ana', mid: '0', feedId: 'ana-cam', label: 'Camera', stream: remoteStream() }]
+    const screen = await mount(media, [], { width: 340, height: 680 }, 0, key)
+    const tile = (name: string) => tiles(screen).find((t) => t.textContent?.includes(name))!
+    await expect.poll(() => Math.round(rect(tile('Ana')).height)).toBe(340)
+    await expect.poll(() => tile('Ana').querySelector('video')!.videoWidth).toBeGreaterThan(0)
+    await expect.poll(() => tile('Tester').querySelector('video')!.videoWidth).toBeGreaterThan(0)
+    return { tile }
+  }
+
+  test("your own picture is all there: fitted inside a tile of another shape, never cut off", async () => {
+    const { tile } = await squares()
+    const t = rect(tile('Tester'))
+    await expect.poll(() => Math.round(rect(tile('Tester').querySelector('video')!).height)).toBe(Math.round((t.width * 9) / 16))
+    const v = rect(tile('Tester').querySelector('video')!)
+    expect(v.left).toBeGreaterThanOrEqual(t.left - 0.5)
+    expect(v.right).toBeLessThanOrEqual(t.right + 0.5)
+    expect(v.top).toBeGreaterThan(t.top)
+  })
+
+  test("someone else's picture fills its tile, and one finger slides to the part it cuts off — at 1× too", async () => {
+    const { tile } = await squares()
+    const video = () => rect(tile('Ana').querySelector('video')!)
+    await expect.poll(() => Math.round(video().height)).toBe(340)
+    const before = video().left
+    expect(before).toBeLessThan(rect(tile('Ana')).left - 50)
+    const { x, y } = await centreOf(tile('Ana'))
+    await swipe({ x, y }, { x: x + 120, y })
+    await expect.poll(() => video().left).toBeGreaterThan(before + 40)
+    // Never past the picture's own edge.
+    expect(video().left).toBeLessThanOrEqual(rect(tile('Ana')).left + 0.5)
+  })
+
+  test('no video is ever transformed: iOS Safari draws that wrongly', async () => {
+    const { tile } = await squares()
+    const { x, y } = await centreOf(tile('Ana'))
+    await pinch([{ x: x - 15, y }, { x: x + 15, y }], [{ x: x - 60, y }, { x: x + 60, y }])
+    for (const v of document.querySelectorAll('.stage-tile video')) expect(getComputedStyle(v).transform).toBe('none')
   })
 })

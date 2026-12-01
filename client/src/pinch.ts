@@ -1,44 +1,5 @@
 import { clampFraming, type Framing } from '@screen-sharing/lib'
 
-/**
- * Zooming into a video on your own screen only: a scale and an offset, applied
- * as `translate(x, y) scale(scale)` from the top-left corner. The picture
- * always covers its tile — never smaller, never panned off it.
- */
-export interface View {
-  scale: number
-  x: number
-  y: number
-}
-
-export const IDENTITY: View = { scale: 1, x: 0, y: 0 }
-export const MAX_VIEW_ZOOM = 5
-
-type Size = { w: number; h: number }
-
-/** Keep the picture covering the tile. */
-function bound(view: View, size: Size): View {
-  if (view.scale <= 1) return IDENTITY
-  return {
-    scale: view.scale,
-    x: Math.min(0, Math.max(size.w * (1 - view.scale), view.x)),
-    y: Math.min(0, Math.max(size.h * (1 - view.scale), view.y)),
-  }
-}
-
-/** Zoom by `factor` around `focus` (tile coordinates): the point under the
- *  fingers stays under them. */
-export function zoomAt(view: View, factor: number, focus: { x: number; y: number }, size: Size): View {
-  const scale = Math.min(MAX_VIEW_ZOOM, Math.max(1, view.scale * factor))
-  const applied = scale / view.scale
-  return bound({ scale, x: focus.x - (focus.x - view.x) * applied, y: focus.y - (focus.y - view.y) * applied }, size)
-}
-
-/** Move a zoomed picture with the finger. */
-export function panBy(view: View, dx: number, dy: number, size: Size): View {
-  return bound({ ...view, x: view.x + dx, y: view.y + dy }, size)
-}
-
 export function distance(a: { x: number; y: number }, b: { x: number; y: number }): number {
   return Math.hypot(a.x - b.x, a.y - b.y)
 }

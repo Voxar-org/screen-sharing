@@ -95,8 +95,10 @@ describe('the video to put in your page', () => {
     // Ann's own camera, for her page: no person to report to.
     await expect.poll(() => ann.getSnapshot().videos.filter((v) => v.peerId === null).length, { timeout: 10_000 }).toBe(1)
     expect(ann.getSnapshot().videos[0].video.srcObject).toBe(ann.getSnapshot().media.localFeeds[0].stream)
-    // A webcam facing her is shown to her as a mirror; to nobody else.
-    expect(ann.getSnapshot().videos[0].video.style.transform).toBe('scaleX(-1)')
+    // A webcam facing her is to be shown to her as a mirror; to nobody else.
+    // The element itself is left unstyled: iOS draws transformed video wrongly.
+    expect(ann.getSnapshot().videos[0].mirrored).toBe(true)
+    expect(ann.getSnapshot().videos[0].video.style.transform).toBe('')
 
     // Ann's camera on Bob's page: an element ready to append.
     await expect.poll(() => bob.getSnapshot().videos.filter((v) => v.peerId === 'ann').length, { timeout: 15_000 }).toBe(1)
@@ -104,7 +106,7 @@ describe('the video to put in your page', () => {
     expect(theirs.name).toBe('ann')
     expect(theirs.video.srcObject).toBe(bob.getSnapshot().media.remoteFeeds[0].stream)
     expect([theirs.video.muted, theirs.video.autoplay, theirs.video.playsInline]).toEqual([true, true, true])
-    expect(theirs.video.style.transform).toBe('')
+    expect(theirs.mirrored).toBe(false)
 
     theirs.video.style.width = '320px'
     theirs.video.style.aspectRatio = '16 / 9'
@@ -159,11 +161,11 @@ describe('framing what you send', () => {
     ann.setCameraFraming(camera.deviceId, { scale: 2, cx: 0.25, cy: 0.25 })
     await expect.poll(() => ann.getSnapshot().media.localFeeds[0].framing).toEqual({ scale: 2, cx: 0.25, cy: 0.25 })
     await expect.poll(fromCamera).toBe(false)
-    // Ann's own tile plays the camera itself, moved and clipped by CSS to the
-    // same region: nothing drawn in between, so nothing there to blank it.
-    const mine = ann.getSnapshot().videos.find((v) => v.peerId === null)!.video
-    expect(mine.srcObject).toBe(camera.stream)
-    await expect.poll(() => mine.style.transform).toBe('scaleX(-1) scale(2) translate(25%, 25%)')
+    // Ann's own tile plays the camera itself, laid out to show the same
+    // region: nothing drawn in between, so nothing there to blank it.
+    const mine = ann.getSnapshot().videos.find((v) => v.peerId === null)!
+    expect(mine.video.srcObject).toBe(camera.stream)
+    expect(mine.crop()).toEqual({ scale: 2, cx: 0.25, cy: 0.25 })
     // Bob receives the framed picture, on the same feed.
     await expect.poll(() => topRightGreen(bobsView), { timeout: 10_000 }).toBeLessThan(180)
 

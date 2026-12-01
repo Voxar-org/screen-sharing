@@ -146,7 +146,10 @@ call.enableCamera('')   // '' is any camera; call.toggleMute() for the mic
 each with `name` for a caption ("Ann", or "Ann · iPhone" for a paired phone).
 The elements play muted and inline; each reports how wide it is drawn so the
 sender encodes no larger; a camera that goes is taken out of the page with its
-element. Voices play by themselves, through hidden `<audio>` elements the call
+element. The library never styles them — iOS Safari draws a CSS-transformed
+video wrongly — so mirror the container of one whose `mirrored` is true (our
+own camera facing us), and for our own framed camera show the region `crop()`
+returns by laying the element out. Voices play by themselves, through hidden `<audio>` elements the call
 manages (never WebAudio — see the lessons).
 
 The rest of the snapshot is there when you want more: `connection` (status,

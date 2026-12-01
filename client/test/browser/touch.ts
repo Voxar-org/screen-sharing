@@ -67,3 +67,12 @@ export async function mouseDrag(el: Element, dx: number, dy: number, steps = 6) 
   }
   await cdp().send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: from.x + dx, y: from.y + dy, button: 'left', buttons: 0, clickCount: 1 })
 }
+
+/** One finger from `from` to `to`, in steps. */
+export async function swipe(from: Point, to: Point, steps = 6) {
+  await cdp().send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: points([from]) })
+  for (let i = 1; i <= steps; i++) {
+    await cdp().send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: points([{ x: from.x + ((to.x - from.x) * i) / steps, y: from.y + ((to.y - from.y) * i) / steps }]) })
+  }
+  await cdp().send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+}

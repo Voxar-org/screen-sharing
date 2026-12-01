@@ -1,8 +1,10 @@
-import type { CallVideo } from '@screen-sharing/lib'
+import { FULL_FRAME, type CallVideo, type Framing } from '@screen-sharing/lib'
 import type { Peer, RemoteDevice } from '@screen-sharing/protocol'
 import { colorFor, displayName, feedOwner } from './feedViews.js'
 
 /** One tile on the call stage: a camera feed, or a person who has none. */
+const whole = () => FULL_FRAME
+
 export interface StageTile {
   /** Stable across renders and reloads: `<peer>/<feed>`, or `<peer>/person`. */
   key: string
@@ -20,6 +22,8 @@ export interface StageTile {
   /** Shown as a mirror (our own camera facing us), so a finger's left is the
    *  camera's right. */
   mirrored: boolean
+  /** The region of the picture to show: what is sent, for our own camera. */
+  crop: () => Framing
   self: boolean
 }
 
@@ -59,6 +63,7 @@ export function stageTiles(
           feedId: feed.feedId,
           video: feed.video,
           mirrored: false,
+          crop: feed.crop,
           self: false,
         })
       }
@@ -80,6 +85,7 @@ export function stageTiles(
         feedId: null,
         video: null,
         mirrored: false,
+        crop: whole,
         self,
       })
     }
@@ -93,6 +99,7 @@ export function stageTiles(
         feedId: feed.feedId,
         video: feed.video,
         mirrored: feed.mirrored,
+        crop: feed.crop,
         self,
       })
     }

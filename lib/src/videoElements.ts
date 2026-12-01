@@ -1,5 +1,7 @@
 import type { Peer, RemoteDevice } from '@screen-sharing/protocol'
-import { FULL_FRAME as FULL, type Framing } from './framing.js'
+import { FULL_FRAME, type Framing } from './framing.js'
+
+const whole = () => FULL_FRAME
 import type { LocalFeed } from './mediaSession.js'
 import type { RemoteFeed } from './videoFeeds.js'
 
@@ -14,9 +16,15 @@ export interface CallVideo {
   name: string
   /** The camera's own label ("FaceTime HD Camera"). */
   label: string
-  /** Shown as a mirror, as the element already is: our own camera when it
-   *  faces us. */
+  /** To be shown as a mirror: our own camera when it faces us. The element
+   *  is left unstyled — a CSS transform on a video is drawn wrongly by iOS
+   *  Safari — so the page mirrors its container. */
   mirrored: boolean
+  /** The region of the element's picture that is sent, as the camera's own
+   *  zoom catches up: our own camera when framed, otherwise the whole. The
+   *  page shows that region by laying the element out, not by transforming
+   *  it. */
+  crop: () => Framing
   /** Ready to append: playing, muted (voices play elsewhere, never here),
    *  inline on phones. Removed from the page when the camera goes. */
   video: HTMLVideoElement
@@ -51,20 +59,6 @@ export function drawnWidth(box: { width: number; height: number }, videoWidth: n
   return videoWidth * scale
 }
 
-/**
- * The CSS that shows a framed region of our own camera on the camera itself:
- * moved to the middle, then enlarged (the element clips it), and mirrored last
- * when it faces us. Nothing drawn in between, so it follows the fingers at
- * once and nothing in the crop pipeline can blank it.
- */
-export function previewTransform(crop: Framing, mirrored: boolean): string {
-  const pct = (n: number) => `${Math.round(n * 100000) / 1000}%`
-  const parts: string[] = []
-  if (mirrored) parts.push('scaleX(-1)')
-  if (crop.scale !== 1) parts.push(`scale(${crop.scale})`, `translate(${pct(0.5 - crop.cx)}, ${pct(0.5 - crop.cy)})`)
-  return parts.join(' ')
-}
-
 /** Who a media peer is, in words: a person, or a person's paired device. */
 export function nameOf(peerId: string, peers: readonly Peer[], devices: readonly RemoteDevice[]): string {
   const peer = peers.find((p) => p.id === peerId)
@@ -83,10 +77,7 @@ export function nameOf(peerId: string, peers: readonly Peer[], devices: readonly
  * device pixels, so the sender encodes no larger than what is shown.
  */
 export class VideoElements {
-  private entries = new Map<string, { video: HTMLVideoElement; stop: () => void; frame: () => void }>()
-  /** Our own cameras' framing follows the camera's own zoom as it catches up,
-   *  which fires nothing: re-applied a few times a second. */
-  private framer: ReturnType<typeof setInterval> | null = null
+  private entries = new Map<string, { video: HTMLVideoElement; stop: () => void }>()
   private last: CallVideo[] = []
 
   constructor(private readonly reportViewSize: (peerId: string, feedId: string, width: number) => void) {}
@@ -119,7 +110,7 @@ export class VideoElements {
         label: feed.label,
         mirrored: false,
         stream: feed.stream,
-        crop: null,
+        crop: whole,
       })),
     ]
     const keys = new Set(wanted.map((w) => w.key))
@@ -128,16 +119,7 @@ export class VideoElements {
       entry.stop()
       this.entries.delete(key)
     }
-    const videos = wanted.map(({ stream, crop, ...rest }) => {
-      const video = this.element(rest.key, rest.peerId, rest.feedId, stream)
-      const entry = this.entries.get(rest.key)!
-      entry.frame = () => {
-        const transform = previewTransform(crop ? crop() : FULL, rest.mirrored)
-        if (video.style.transform !== transform) video.style.transform = transform
-      }
-      entry.frame()
-      return { ...rest, video }
-    })
+    const videos = wanted.map(({ stream, ...rest }) => ({ ...rest, video: this.element(rest.key, rest.peerId, rest.feedId, stream) }))
     const same =
       videos.length === this.last.length &&
       videos.every((v, i) => {
@@ -145,17 +127,10 @@ export class VideoElements {
         return was.key === v.key && was.video === v.video && was.name === v.name && was.label === v.label && was.mirrored === v.mirrored
       })
     if (!same) this.last = videos
-    if (local.length > 0 && !this.framer) this.framer = setInterval(() => this.entries.forEach((e) => e.frame()), 100)
-    if (local.length === 0 && this.framer) {
-      clearInterval(this.framer)
-      this.framer = null
-    }
     return this.last
   }
 
   stop(): void {
-    if (this.framer) clearInterval(this.framer)
-    this.framer = null
     for (const entry of this.entries.values()) entry.stop()
     this.entries.clear()
     this.last = []
@@ -197,7 +172,6 @@ export class VideoElements {
     }
     this.entries.set(key, {
       video,
-      frame: () => {},
       stop: () => {
         observer?.disconnect()
         if (timer) clearTimeout(timer)

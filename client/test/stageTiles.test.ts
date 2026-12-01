@@ -15,6 +15,7 @@ const video = (peerId: string | null, feedId: string): CallVideo => ({
   name: '',
   label: '',
   mirrored: false,
+  crop: () => ({ scale: 1, cx: 0.5, cy: 0.5 }),
   video: {} as HTMLVideoElement,
 })
 const peers: Peer[] = [{ id: 'ann', name: 'Ann' }, { id: 'bob', name: 'Bob' }, { id: 'cy' }]
