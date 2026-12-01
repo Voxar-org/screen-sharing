@@ -107,10 +107,17 @@ describe('the video to put in your page', () => {
     expect(theirs.video.style.transform).toBe('')
 
     theirs.video.style.width = '320px'
-    document.body.append(theirs.video)
-    await expect
-      .poll(() => reports.some(([peer, feed, width]) => peer === 'ann' && feed === theirs.feedId && width === Math.round(320 * devicePixelRatio)), { timeout: 5_000 })
-      .toBe(true)
+    theirs.video.style.aspectRatio = '16 / 9'
+    const zoom = document.createElement('div')
+    zoom.append(theirs.video)
+    document.body.append(zoom)
+    const reportedNow = () => reports.filter(([peer, feed]) => peer === 'ann' && feed === theirs.feedId).at(-1)?.[2]
+    await expect.poll(reportedNow, { timeout: 5_000 }).toBe(Math.round(320 * devicePixelRatio))
+    // Zoomed into on this page (a pinch, as a CSS transform): the sender is
+    // asked for the picture as large as it is now drawn.
+    zoom.style.transformOrigin = '0 0'
+    zoom.style.transform = 'scale(2)'
+    await expect.poll(reportedNow, { timeout: 5_000 }).toBe(Math.round(640 * devicePixelRatio))
 
     ann.disableCamera(ann.getSnapshot().media.localFeeds[0].deviceId)
     await expect.poll(() => bob.getSnapshot().videos.length, { timeout: 15_000 }).toBe(0)

@@ -38,6 +38,18 @@ export function isMirrored(peerId: string | null, facing: Facing): boolean {
   return peerId === null && facing !== 'environment'
 }
 
+/**
+ * How wide a video's picture is drawn, in CSS pixels: what its sender should
+ * send. Not the box: `cover` scales the picture until it fills the box, so it
+ * may overflow it; `contain` until it fits, so it may sit narrower inside.
+ * `box` is the element as laid out on screen, zoom and all.
+ */
+export function drawnWidth(box: { width: number; height: number }, videoWidth: number, videoHeight: number, fit: string): number {
+  if (videoWidth <= 0 || videoHeight <= 0) return box.width
+  const scale = fit === 'contain' ? Math.min(box.width / videoWidth, box.height / videoHeight) : Math.max(box.width / videoWidth, box.height / videoHeight)
+  return videoWidth * scale
+}
+
 /** Who a media peer is, in words: a person, or a person's paired device. */
 export function nameOf(peerId: string, peers: readonly Peer[], devices: readonly RemoteDevice[]): string {
   const peer = peers.find((p) => p.id === peerId)
@@ -129,9 +141,17 @@ export class VideoElements {
     video.srcObject = stream
     let observer: ResizeObserver | null = null
     let timer: ReturnType<typeof setTimeout> | null = null
+    let every: ReturnType<typeof setInterval> | null = null
     if (peerId !== null) {
+      // Measured as drawn on screen: a page that zooms into a video with a CSS
+      // transform needs a larger picture, and the element's own size does not
+      // change for it — nor does anything fire. So it is also measured once a
+      // second; repeats within 10% are never sent.
       const report = () => {
-        const width = Math.round(video.clientWidth * (window.devicePixelRatio || 1))
+        const box = video.getBoundingClientRect()
+        if (box.width === 0) return
+        const fit = getComputedStyle(video).objectFit
+        const width = Math.round(drawnWidth(box, video.videoWidth, video.videoHeight, fit) * (window.devicePixelRatio || 1))
         if (width > 0) this.reportViewSize(peerId, feedId, width)
       }
       observer = new ResizeObserver(() => {
@@ -139,12 +159,15 @@ export class VideoElements {
         timer = setTimeout(report, 300) // settle before renegotiating bitrate
       })
       observer.observe(video)
+      video.addEventListener('resize', report)
+      every = setInterval(report, 1000)
     }
     this.entries.set(key, {
       video,
       stop: () => {
         observer?.disconnect()
         if (timer) clearTimeout(timer)
+        if (every) clearInterval(every)
         video.srcObject = null
         video.remove()
       },
