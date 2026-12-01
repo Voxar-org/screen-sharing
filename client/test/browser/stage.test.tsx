@@ -1,15 +1,20 @@
-import { render } from 'vitest-browser-react'
-import { describe, expect, test } from 'vitest'
+import { cleanup, render } from 'vitest-browser-react'
+import { afterEach, describe, expect, test } from 'vitest'
 import type { CallVideo, MediaSnapshot, VideoHealth } from '@screen-sharing/lib'
 import type { Peer } from '@screen-sharing/protocol'
 import { Stage } from '../../src/Stage.js'
 import { makeMedia } from './fixtures.js'
+import { centreOf, pinch, trackpadPinch } from './touch.js'
 
 // The call stage in a real browser: whether a person can see who is here,
 // whether the video gets the screen, and whether trouble is visible on the
 // tile it is about. The pure halves — which tiles, which grid — are in
 // `client/test/stage.test.ts`; the health classification in
 // `lib/test/videoHealth.test.ts`.
+
+// One stage at a time: a stage left from an earlier test sits under the next
+// one and takes its touches.
+afterEach(() => cleanup())
 
 const peers: Peer[] = [{ id: 'p1', name: 'Tester' }, { id: 'ana', name: 'Ana' }, { id: 'bo', name: 'Bo' }]
 
@@ -25,10 +30,18 @@ function videosOf(media: MediaSnapshot): CallVideo[] {
   ]
 }
 
-async function mount(media: MediaSnapshot) {
+async function mount(media: MediaSnapshot, zooms: Array<[string, number]> = [], size = { width: 800, height: 600 }) {
   const screen = await render(
-    <div style={{ width: 800, height: 600, display: 'flex' }}>
-      <Stage selfId="p1" peers={peers} devices={[]} media={media} videos={videosOf(media)} settleMs={0} />
+    <div style={{ ...size, display: 'flex' }}>
+      <Stage
+        selfId="p1"
+        peers={peers}
+        devices={[]}
+        media={media}
+        videos={videosOf(media)}
+        onCameraZoom={(deviceId, zoom) => zooms.push([deviceId, zoom])}
+        settleMs={0}
+      />
     </div>,
   )
   return screen
@@ -142,5 +155,60 @@ describe('what a person sees when video goes bad', () => {
   test('your own upload being cut back is said plainly, whoever else looks fine', async () => {
     const screen = await mount(withHealth(new Map([['ana', { ...healthy, limitation: 'bandwidth' }], ['bo', healthy]])))
     await expect.element(screen.getByText(/others see you at reduced quality/i)).toBeVisible()
+  })
+})
+
+describe('pinching a video', () => {
+  const scaleOf = (tile: HTMLElement) => new DOMMatrix(getComputedStyle(tile.querySelector('.tile-video')!).transform).a
+
+  /** Ana sending a camera, and our own camera, which can zoom 1×–4×. */
+  async function withCameras() {
+    const media = makeMedia(1)
+    media.localFeeds[0].zoom = { min: 1, max: 4, step: 0.1, value: 1 }
+    media.remoteFeeds = [{ peerId: 'ana', mid: '0', feedId: 'ana-cam', label: 'Camera', stream: remoteStream() }]
+    const zooms: Array<[string, number]> = []
+    // Inside the runner's frame (414 px wide): a finger outside the viewport
+    // lands on nothing.
+    const screen = await mount(media, zooms, { width: 380, height: 700 })
+    // Laid out, not just rendered: the stage sizes its tiles once it knows its
+    // own size, and a finger aimed before that lands where a tile used to be.
+    await expect.poll(() => tiles(screen).map((t) => Math.round(t.getBoundingClientRect().width))).toEqual([380, 380, 380])
+    const tile = (name: string) => tiles(screen).find((t) => t.textContent?.includes(name))!
+    return { screen, zooms, tile }
+  }
+
+  test("someone else's video zooms on your screen, and the page does not", async () => {
+    const { tile } = await withCameras()
+    const { x, y } = await centreOf(tile('Ana'))
+    await pinch([{ x: x - 20, y }, { x: x + 20, y }], [{ x: x - 80, y }, { x: x + 80, y }])
+    await expect.poll(() => scaleOf(tile('Ana'))).toBeGreaterThan(2)
+    expect(visualViewport!.scale).toBe(1)
+  })
+
+  test('a trackpad pinch zooms it too, and a double tap puts it back', async () => {
+    const { tile } = await withCameras()
+    await trackpadPinch(await centreOf(tile('Ana')), -100)
+    await expect.poll(() => scaleOf(tile('Ana'))).toBeGreaterThan(1)
+    tile('Ana').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    await expect.poll(() => scaleOf(tile('Ana'))).toBe(1)
+  })
+
+  test('your own camera zooms the camera itself: what everyone receives', async () => {
+    const { tile, zooms } = await withCameras()
+    const { x, y } = await centreOf(tile('Tester'))
+    await pinch([{ x: x - 20, y }, { x: x + 20, y }], [{ x: x - 60, y }, { x: x + 60, y }])
+    await expect.poll(() => zooms.at(-1)?.[1] ?? 0).toBeGreaterThan(2)
+    expect(zooms.at(-1)![0]).toBe('device-cam0')
+    // Not a zoom of the picture on top of it: the camera does it.
+    expect(scaleOf(tile('Tester'))).toBe(1)
+  })
+
+  test('a pinch is not a click: the tile is not spotlit by it', async () => {
+    const { tile } = await withCameras()
+    const before = tile('Ana').getBoundingClientRect().width
+    const { x, y } = await centreOf(tile('Ana'))
+    await pinch([{ x: x - 20, y }, { x: x + 20, y }], [{ x: x - 50, y }, { x: x + 50, y }])
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(tile('Ana').getBoundingClientRect().width).toBe(before)
   })
 })

@@ -301,6 +301,8 @@ label {
   place-items: center;
   /* The avatar's letter scales with the tile, not the window. */
   container-type: size;
+  /* Fingers on a video zoom the video, never the page. */
+  touch-action: none;
 }
 
 .stage-tile:hover:not(:disabled) {
@@ -326,6 +328,7 @@ label {
 .tile-video {
   position: absolute;
   inset: 0;
+  transform-origin: 0 0;
 }
 
 .stage-tile video {

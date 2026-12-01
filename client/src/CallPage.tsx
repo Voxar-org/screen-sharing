@@ -149,6 +149,7 @@ export function CallPage({
           devices={connection.devices}
           media={media}
           videos={snapshot.videos}
+          onCameraZoom={(deviceId, zoom) => call?.setCameraZoom(deviceId, zoom)}
         />
       </main>
       <footer className="controls">
