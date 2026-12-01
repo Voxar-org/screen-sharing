@@ -13,6 +13,7 @@ import {
 } from './latency.js'
 import { applyZoom, clampZoom, readZoom, readZoomRange } from './cameraZoom.js'
 import type { ZoomRange } from './deviceControl.js'
+import { facingOf, type Facing } from './videoElements.js'
 import { deriveVideoHealth, type VideoHealth } from './videoHealth.js'
 import type { MediaSettings } from './mediaSettings.js'
 import { planAfterFailedMicSwitch } from './micSwitch.js'
@@ -41,6 +42,8 @@ export interface LocalFeed {
   stream: MediaStream
   /** How far this camera zooms and where it is now; null if it cannot. */
   zoom: (ZoomRange & { value: number }) | null
+  /** Which way it faces, where known: a back camera is never shown mirrored. */
+  facing: Facing
 }
 
 export interface MediaSnapshot {
@@ -849,6 +852,7 @@ export class MediaSession {
         label: c.label,
         stream: c.stream,
         zoom: c.zoomRange ? { ...c.zoomRange, value: c.zoom } : null,
+        facing: facingOf(c.track.getSettings().facingMode, c.label),
       })),
     })
   }

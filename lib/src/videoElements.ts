@@ -13,9 +13,29 @@ export interface CallVideo {
   name: string
   /** The camera's own label ("FaceTime HD Camera"). */
   label: string
+  /** Shown as a mirror, as the element already is: our own camera when it
+   *  faces us. */
+  mirrored: boolean
   /** Ready to append: playing, muted (voices play elsewhere, never here),
    *  inline on phones. Removed from the page when the camera goes. */
   video: HTMLVideoElement
+}
+
+export type Facing = 'user' | 'environment' | null
+
+/** Which way a camera faces: as the browser says, or else as its name says
+ *  ("Back Camera"); null when neither tells. */
+export function facingOf(facingMode: string | undefined, label: string): Facing {
+  if (facingMode === 'user' || facingMode === 'environment') return facingMode
+  if (/\b(back|rear)\b/i.test(label)) return 'environment'
+  if (/\bfront\b/i.test(label)) return 'user'
+  return null
+}
+
+/** Shown as a mirror: our own camera, unless it faces away from us — a webcam
+ *  that does not say is facing us. Never anyone else's. */
+export function isMirrored(peerId: string | null, facing: Facing): boolean {
+  return peerId === null && facing !== 'environment'
 }
 
 /** Who a media peer is, in words: a person, or a person's paired device. */
@@ -56,6 +76,7 @@ export class VideoElements {
         feedId: feed.feedId,
         name: selfId ? nameOf(selfId, peers, devices) : '',
         label: feed.label,
+        mirrored: isMirrored(null, feed.facing),
         stream: feed.stream,
       })),
       ...remote.map((feed) => ({
@@ -64,6 +85,7 @@ export class VideoElements {
         feedId: feed.feedId,
         name: nameOf(feed.peerId, peers, devices),
         label: feed.label,
+        mirrored: false,
         stream: feed.stream,
       })),
     ]
@@ -73,12 +95,16 @@ export class VideoElements {
       entry.stop()
       this.entries.delete(key)
     }
-    const videos = wanted.map(({ stream, ...rest }) => ({ ...rest, video: this.element(rest.key, rest.peerId, rest.feedId, stream) }))
+    const videos = wanted.map(({ stream, ...rest }) => {
+      const video = this.element(rest.key, rest.peerId, rest.feedId, stream)
+      video.style.transform = rest.mirrored ? 'scaleX(-1)' : ''
+      return { ...rest, video }
+    })
     const same =
       videos.length === this.last.length &&
       videos.every((v, i) => {
         const was = this.last[i]
-        return was.key === v.key && was.video === v.video && was.name === v.name && was.label === v.label
+        return was.key === v.key && was.video === v.video && was.name === v.name && was.label === v.label && was.mirrored === v.mirrored
       })
     if (!same) this.last = videos
     return this.last

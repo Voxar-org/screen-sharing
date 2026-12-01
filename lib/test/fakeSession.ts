@@ -94,7 +94,8 @@ export class FakeCamTrack extends EventTarget {
   zoom = 1
   applied: MediaTrackConstraints[] = []
   getSettings() {
-    return { deviceId: this.deviceId, width: 1280, ...(this.canZoom ? { zoom: this.zoom } : {}) }
+    const facingMode = this.deviceId.startsWith('back') ? 'environment' : this.deviceId.startsWith('front') ? 'user' : undefined
+    return { deviceId: this.deviceId, width: 1280, ...(this.canZoom ? { zoom: this.zoom } : {}), ...(facingMode ? { facingMode } : {}) }
   }
   getCapabilities() {
     return this.canZoom ? { zoom: { min: 1, max: 4, step: 0.1 } } : {}

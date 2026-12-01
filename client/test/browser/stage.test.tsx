@@ -25,8 +25,8 @@ const remoteStream = () => makeMedia(1).localFeeds[0].stream
 function videosOf(media: MediaSnapshot): CallVideo[] {
   const element = (stream: MediaStream) => Object.assign(document.createElement('video'), { srcObject: stream, muted: true, autoplay: true })
   return [
-    ...media.localFeeds.map((f) => ({ key: `self/${f.feedId}`, peerId: null, feedId: f.feedId, name: '', label: f.label, video: element(f.stream) })),
-    ...media.remoteFeeds.map((f) => ({ key: `${f.peerId}/${f.feedId}`, peerId: f.peerId, feedId: f.feedId, name: '', label: f.label, video: element(f.stream) })),
+    ...media.localFeeds.map((f) => ({ key: `self/${f.feedId}`, peerId: null, feedId: f.feedId, name: '', label: f.label, mirrored: true, video: element(f.stream) })),
+    ...media.remoteFeeds.map((f) => ({ key: `${f.peerId}/${f.feedId}`, peerId: f.peerId, feedId: f.feedId, name: '', label: f.label, mirrored: false, video: element(f.stream) })),
   ]
 }
 

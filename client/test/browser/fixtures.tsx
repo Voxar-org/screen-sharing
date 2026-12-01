@@ -25,6 +25,7 @@ export function makeMedia(feedCount = 2): MediaSnapshot {
       feedId: `cam${i}`,
       deviceId: `device-cam${i}`,
       zoom: null,
+      facing: null,
       label: `Camera ${i + 1}`,
       stream: canvas.captureStream(1),
     })

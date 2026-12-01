@@ -345,11 +345,6 @@ label {
   object-fit: contain;
 }
 
-/* Your own camera as a mirror, the way everyone expects to see themselves. */
-.stage-tile.self video {
-  transform: scaleX(-1);
-}
-
 .avatar {
   width: min(38%, 120px);
   aspect-ratio: 1;

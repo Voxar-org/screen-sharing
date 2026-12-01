@@ -95,6 +95,8 @@ describe('the video to put in your page', () => {
     // Ann's own camera, for her page: no person to report to.
     await expect.poll(() => ann.getSnapshot().videos.filter((v) => v.peerId === null).length, { timeout: 10_000 }).toBe(1)
     expect(ann.getSnapshot().videos[0].video.srcObject).toBe(ann.getSnapshot().media.localFeeds[0].stream)
+    // A webcam facing her is shown to her as a mirror; to nobody else.
+    expect(ann.getSnapshot().videos[0].video.style.transform).toBe('scaleX(-1)')
 
     // Ann's camera on Bob's page: an element ready to append.
     await expect.poll(() => bob.getSnapshot().videos.filter((v) => v.peerId === 'ann').length, { timeout: 15_000 }).toBe(1)
@@ -102,6 +104,7 @@ describe('the video to put in your page', () => {
     expect(theirs.name).toBe('ann')
     expect(theirs.video.srcObject).toBe(bob.getSnapshot().media.remoteFeeds[0].stream)
     expect([theirs.video.muted, theirs.video.autoplay, theirs.video.playsInline]).toEqual([true, true, true])
+    expect(theirs.video.style.transform).toBe('')
 
     theirs.video.style.width = '320px'
     document.body.append(theirs.video)

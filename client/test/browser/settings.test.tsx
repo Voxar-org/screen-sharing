@@ -48,7 +48,7 @@ describe('picking a camera', () => {
     const stream = new MediaStream()
     const { calls, screen } = mount({
       oneCameraAtATime: true,
-      localFeeds: [{ feedId: 'f', deviceId: 'front', label: 'Front Camera', stream, zoom: null }],
+      localFeeds: [{ feedId: 'f', deviceId: 'front', label: 'Front Camera', stream, zoom: null, facing: null }],
     })
     const picker = (await screen).getByRole('combobox', { name: 'Camera' })
     await expect.element(picker).toHaveValue('front')
