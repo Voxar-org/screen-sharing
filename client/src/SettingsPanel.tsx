@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import type { Call, CallSnapshot, MediaSnapshot } from '@screen-sharing/lib'
 import type { Peer } from '@screen-sharing/protocol'
 import { colorFor, displayName } from './feedViews.js'
+import { cameraPicker, phoneCameras } from './cameraChoices.js'
 import { RemoteDevicesPanel } from './RemoteDevicesPanel.js'
 
 function DevicePicker({
@@ -36,25 +37,27 @@ function DevicePicker({
   )
 }
 
-/** One camera at a time on this device (iOS, every browser there): a
- *  choice, not a set. Picking one switches to it. */
+/** One camera at a time on this device (iOS, every browser there), or a
+ *  phone: a choice, not a set. Picking one switches to it. A phone's dozen
+ *  lenses are offered as Front and Back. */
 function OneCameraPicker({ call, media }: { call: Call; media: MediaSnapshot }) {
-  const on = media.localFeeds[0]?.deviceId ?? ''
+  const on = media.localFeeds[0]
+  const { options, selected } = cameraPicker(media.cameras, on?.deviceId ?? null)
   return (
     <label className="device-picker">
       Camera
       <select
         aria-label="Camera"
-        value={on}
+        value={selected}
         onChange={(e) => {
           if (e.target.value) call.enableCamera(e.target.value)
-          else if (on) call.disableCamera(on)
+          else if (on) call.disableCamera(on.deviceId)
         }}
       >
         <option value="">Off</option>
-        {media.cameras.map((cam, i) => (
-          <option key={cam.deviceId || i} value={cam.deviceId}>
-            {cam.label || `Camera ${i + 1}`}
+        {options.map((option) => (
+          <option key={option.deviceId} value={option.deviceId}>
+            {option.label}
           </option>
         ))}
       </select>
@@ -174,7 +177,7 @@ export function SettingsPanel({ call, snapshot, onClose }: { call: Call; snapsho
                   : 'Cameras appear once the browser grants access.'}
               </p>
             ) : (
-              media.oneCameraAtATime ? (
+              media.oneCameraAtATime || phoneCameras(media.cameras) ? (
                 <OneCameraPicker call={call} media={media} />
               ) : (
                 <ul className="camera-list">

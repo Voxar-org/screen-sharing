@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useCall } from '@screen-sharing/lib/react'
+import { startCamera } from './cameraChoices.js'
 import { Icon, type IconName } from './Icon.js'
 import { PairingDialog } from './RemoteDevicesPanel.js'
 import { SettingsPanel } from './SettingsPanel.js'
@@ -110,8 +111,7 @@ export function CallPage({
   const cameraOn = media.localFeeds.length > 0
   const toggleCamera = () => {
     if (cameraOn) for (const feed of media.localFeeds) call?.disableCamera(feed.deviceId)
-    // '' asks for any camera: the list is empty until the first permission.
-    else call?.enableCamera(media.cameras[0]?.deviceId ?? '')
+    else call?.enableCamera(startCamera(media.cameras))
   }
   const people = connection.peers.length
 

@@ -1,3 +1,4 @@
+import { cameraPicker } from './cameraChoices.js'
 import { RESOLUTIONS, type DeviceCaps, type DeviceSettings, type ResolutionKey } from '@screen-sharing/lib'
 
 /**
@@ -19,6 +20,7 @@ export function DeviceSettingsControls({
   /** Controls that only make sense on one of the two surfaces. */
   extra?: React.ReactNode
 }) {
+  const picker = cameraPicker(caps.cameras, settings.cameraId)
   return (
     <details className="settings-disclosure">
       <summary>Settings</summary>
@@ -28,15 +30,16 @@ export function DeviceSettingsControls({
           <label className="device-picker">
             Source
             <select
-              value={settings.cameraId ?? ''}
+              value={picker.selected}
               disabled={caps.cameras.length === 0}
               onChange={(e) => onPatch({ cameraId: e.target.value || null })}
             >
               {/* A device whose camera list is unknown still shows what it uses. */}
               {caps.cameras.length === 0 && <option value="">{caps.camLabel || 'Default camera'}</option>}
-              {caps.cameras.map((camera) => (
-                <option key={camera.deviceId} value={camera.deviceId}>
-                  {camera.label}
+              {/* A phone's dozen lenses, as Front and Back. */}
+              {picker.options.map((option) => (
+                <option key={option.deviceId} value={option.deviceId}>
+                  {option.label}
                 </option>
               ))}
             </select>
