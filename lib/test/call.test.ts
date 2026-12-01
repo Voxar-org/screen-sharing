@@ -98,7 +98,7 @@ class FakeSession implements MediaSessionLike {
   setOutput = () => {}
   enableCamera = async () => {}
   disableCamera = () => {}
-  setCameraZoom = async () => {}
+  setCameraFraming = () => {}
   reportViewSize = () => {}
   measureLag = () => {}
   testLoopback = () => {}

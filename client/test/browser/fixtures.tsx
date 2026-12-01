@@ -1,4 +1,4 @@
-import { IDLE_MEDIA, type LocalFeed, type MediaSnapshot } from '@screen-sharing/lib'
+import { FULL_FRAME, IDLE_MEDIA, type LocalFeed, type MediaSnapshot } from '@screen-sharing/lib'
 
 // Fixtures for the client's browser tests. A `MediaSnapshot` is plain data, so
 // a component can be mounted without a server, a socket or a mock of our own
@@ -24,7 +24,9 @@ export function makeMedia(feedCount = 2): MediaSnapshot {
     localFeeds.push({
       feedId: `cam${i}`,
       deviceId: `device-cam${i}`,
-      zoom: null,
+      framing: FULL_FRAME,
+      maxFraming: 5,
+      minFraming: 1,
       facing: null,
       label: `Camera ${i + 1}`,
       stream: canvas.captureStream(1),

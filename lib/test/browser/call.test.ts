@@ -118,3 +118,45 @@ describe('the video to put in your page', () => {
     expect(theirs.video.isConnected).toBe(false)
   }, 60_000)
 })
+
+describe('framing what you send', () => {
+  test('a cropped region of your camera goes to everyone, and the whole picture again after', async () => {
+    const r = room()
+    const ann = join('ann', r)
+    const bob = join('bob', r)
+    await expect.poll(() => ann.getSnapshot().media.cameras.length, { timeout: 10_000 }).toBeGreaterThan(0)
+    ann.enableCamera(ann.getSnapshot().media.cameras[0].deviceId)
+    await expect.poll(() => ann.getSnapshot().media.localFeeds.length, { timeout: 10_000 }).toBe(1)
+    const camera = ann.getSnapshot().media.localFeeds[0]
+    // Sent straight from the camera, or drawn from it.
+    const cameraTrack = camera.stream.getVideoTracks()[0]
+    const fromCamera = () => ann.getSnapshot().media.localFeeds[0].stream.getVideoTracks()[0] === cameraTrack
+
+    // Chromium's fake camera draws a bright square in each corner of its
+    // picture. Framed on the top-left quarter, Bob's top-right corner is no
+    // longer a corner of the camera's picture, so no longer bright.
+    const topRightGreen = (video: HTMLVideoElement) => {
+      const canvas = document.createElement('canvas')
+      canvas.width = video.videoWidth
+      canvas.height = video.videoHeight
+      const ctx = canvas.getContext('2d')!
+      ctx.drawImage(video, 0, 0)
+      return ctx.getImageData(canvas.width - 4, 4, 1, 1).data[1]
+    }
+    await expect.poll(() => bob.getSnapshot().videos.some((v) => v.peerId === 'ann'), { timeout: 15_000 }).toBe(true)
+    const bobsView = bob.getSnapshot().videos.find((v) => v.peerId === 'ann')!.video
+    document.body.append(bobsView)
+    await expect.poll(() => bobsView.videoWidth, { timeout: 10_000 }).toBeGreaterThan(0)
+    await expect.poll(() => topRightGreen(bobsView), { timeout: 10_000 }).toBeGreaterThan(200)
+
+    ann.setCameraFraming(camera.deviceId, { scale: 2, cx: 0.25, cy: 0.25 })
+    await expect.poll(() => ann.getSnapshot().media.localFeeds[0].framing).toEqual({ scale: 2, cx: 0.25, cy: 0.25 })
+    await expect.poll(fromCamera).toBe(false)
+    // Bob receives the framed picture, on the same feed.
+    await expect.poll(() => topRightGreen(bobsView), { timeout: 10_000 }).toBeLessThan(180)
+
+    ann.setCameraFraming(camera.deviceId, { scale: 1, cx: 0.5, cy: 0.5 })
+    await expect.poll(fromCamera).toBe(true)
+    await expect.poll(() => topRightGreen(bobsView), { timeout: 10_000 }).toBeGreaterThan(200)
+  }, 60_000)
+})

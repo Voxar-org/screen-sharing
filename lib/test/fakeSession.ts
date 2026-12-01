@@ -1,5 +1,6 @@
 import { vi } from 'vitest'
 import type { ClientMessage } from '@screen-sharing/protocol'
+import type { Framing } from '../src/framing.js'
 import { MediaSession } from '../src/mediaSession.js'
 import { MediaSettings } from '../src/mediaSettings.js'
 
@@ -86,18 +87,22 @@ export class FakeCamTrack extends EventTarget {
   stopped = false
   constructor(readonly deviceId: string) {
     super()
+    this.zoom = deviceId.startsWith('triple-') ? 2 : 1
   }
   get label() {
     return `Fake ${this.deviceId}`
   }
-  /** A camera named `zoom-…` can zoom 1×–4×; any other cannot. */
-  zoom = 1
+  /** A camera named `zoom-…` zooms 1×–4× from 1; one named `triple-…` zooms
+   *  1×–6× and starts at 2, as an iPhone's triple camera starts on its normal
+   *  lens with the ultra-wide below; any other cannot zoom. */
+  zoom: number
   applied: MediaTrackConstraints[] = []
   getSettings() {
     const facingMode = this.deviceId.startsWith('back') ? 'environment' : this.deviceId.startsWith('front') ? 'user' : undefined
     return { deviceId: this.deviceId, width: 1280, ...(this.canZoom ? { zoom: this.zoom } : {}), ...(facingMode ? { facingMode } : {}) }
   }
   getCapabilities() {
+    if (this.deviceId.startsWith('triple-')) return { zoom: { min: 1, max: 6, step: 0.1 } }
     return this.canZoom ? { zoom: { min: 1, max: 4, step: 0.1 } } : {}
   }
   async applyConstraints(constraints: MediaTrackConstraints) {
@@ -106,7 +111,7 @@ export class FakeCamTrack extends EventTarget {
     if (zoom !== undefined) this.zoom = zoom
   }
   private get canZoom() {
-    return this.deviceId.startsWith('zoom-')
+    return this.deviceId.startsWith('zoom-') || this.deviceId.startsWith('triple-')
   }
   stop() {
     this.stopped = true
@@ -156,6 +161,7 @@ export function startedSession(device = DESKTOP) {
   let onRtc: ((from: string, data: unknown) => void) | null = null
   const sent: ClientMessage[] = []
   const store = new Map<string, string>()
+  const framed: Array<{ crop: () => Framing; stopped: boolean }> = []
   const session = new MediaSession(
     {
       selfId: 'me',
@@ -167,6 +173,15 @@ export function startedSession(device = DESKTOP) {
         return () => {}
       },
       isDevice: () => false,
+      // The crop pipeline draws on a canvas, which a test without a browser
+      // has not got: recorded instead, with the crop it would draw.
+      frameCamera: (_camera, crop) => {
+        const track = new FakeCamTrack('framed')
+        const stream = { getTracks: () => [track], getVideoTracks: () => [track], getAudioTracks: () => [] } as unknown as MediaStream
+        const pipeline = { stream, track: track as unknown as MediaStreamTrack, crop, stopped: false, stop: () => void (pipeline.stopped = true) }
+        framed.push(pipeline)
+        return pipeline
+      },
     },
     new MediaSettings({
       getItem: (k: string) => store.get(k) ?? null,
@@ -178,6 +193,6 @@ export function startedSession(device = DESKTOP) {
   // `start` only greets the room once a microphone is acquired, and this
   // session has none; `rejoin` is the other door to the same mesh.
   session.rejoin({ iceServers: [{ urls: ['stun:one'] }], inRoom: ['me', 'bob'] })
-  return { session, sent, cameras, deliver: (data: unknown) => onRtc?.('bob', data) }
+  return { session, sent, cameras, framed, deliver: (data: unknown) => onRtc?.('bob', data) }
 }
 

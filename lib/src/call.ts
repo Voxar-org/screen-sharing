@@ -5,6 +5,7 @@ import { mediaSessionKey, shouldReconcile } from './mediaLifecycle.js'
 import { IDLE_MEDIA, MediaSession, type MediaSessionDeps, type MediaSnapshot } from './mediaSession.js'
 import { MediaSettings } from './mediaSettings.js'
 import { SignalingClient, type SignalingClientOptions, type SignalingSnapshot } from './signalingClient.js'
+import type { Framing } from './framing.js'
 import type { KeyValueStorage } from './storage.js'
 import { VideoElements, type CallVideo } from './videoElements.js'
 
@@ -36,7 +37,7 @@ export type MediaSessionLike = Pick<
   | 'setOutput'
   | 'enableCamera'
   | 'disableCamera'
-  | 'setCameraZoom'
+  | 'setCameraFraming'
   | 'reportViewSize'
   | 'measureLag'
   | 'testLoopback'
@@ -175,9 +176,9 @@ export class Call {
   setOutput = (deviceId: string): void => this.session?.setOutput(deviceId)
   enableCamera = (deviceId: string): void => void this.session?.enableCamera(deviceId)
   disableCamera = (deviceId: string): void => this.session?.disableCamera(deviceId)
-  /** Zoom one of our cameras: the camera's own zoom, so everyone sees it.
-   *  `media.localFeeds[].zoom` says how far it goes; null if it cannot. */
-  setCameraZoom = (deviceId: string, zoom: number): void => void this.session?.setCameraZoom(deviceId, zoom)
+  /** Frame one of our cameras: send only a region of it, zoomed in (see
+   *  `Framing`). `media.localFeeds[].framing` is where it is now. */
+  setCameraFraming = (deviceId: string, framing: Framing): void => this.session?.setCameraFraming(deviceId, framing)
   /** Tell a sender how wide its feed renders here, in device pixels, so it can
    *  scale its encoding to what is actually shown. */
   reportViewSize = (peerId: string, feedId: string, width: number): void =>

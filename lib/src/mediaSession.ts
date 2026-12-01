@@ -11,8 +11,10 @@ import {
   type PingInitiator,
   type PingResponder,
 } from './latency.js'
-import { applyZoom, clampZoom, readZoom, readZoomRange } from './cameraZoom.js'
+import { applyZoom, readZoomRange } from './cameraZoom.js'
 import type { ZoomRange } from './deviceControl.js'
+import { FramedCamera, type FramedLike } from './framedCamera.js'
+import { clampFraming, FULL_FRAME, MAX_FRAMING_SCALE, opticalFactor, residualFraming, type Framing } from './framing.js'
 import { facingOf, type Facing } from './videoElements.js'
 import { deriveVideoHealth, type VideoHealth } from './videoHealth.js'
 import type { MediaSettings } from './mediaSettings.js'
@@ -40,8 +42,12 @@ export interface LocalFeed {
   deviceId: string
   label: string
   stream: MediaStream
-  /** How far this camera zooms and where it is now; null if it cannot. */
-  zoom: (ZoomRange & { value: number }) | null
+  /** What part of the camera is sent; the whole picture unless framed. */
+  framing: Framing
+  /** How far it frames: in, its own optical zoom times a crop on top; out,
+   *  as wide as its own zoom goes (below 1 where it starts zoomed in). */
+  maxFraming: number
+  minFraming: number
   /** Which way it faces, where known: a back camera is never shown mirrored. */
   facing: Facing
 }
@@ -140,6 +146,9 @@ export interface MediaSessionDeps {
   /** Whether a peer id is a send-only remote device: we receive its media
       but never offer ours toward it. */
   isDevice: (id: string) => boolean
+  /** Draw a cropped camera; a canvas by default. Tests without a browser
+   *  substitute one. */
+  frameCamera?: (camera: MediaStream, crop: () => Framing) => FramedLike
 }
 
 const TONE_HZ = 6000
@@ -183,9 +192,36 @@ interface Camera {
   label: string
   stream: MediaStream
   track: MediaStreamTrack
+  framing: Framing
+  /** Drawing the cropped region, while there is any crop left after the
+   *  camera's own zoom. */
+  framed: FramedLike | null
+  /** The camera's own zoom range, and its zoom when it started — framing is
+   *  relative to that view, never wider. Null range: it cannot zoom. */
   zoomRange: ZoomRange | null
-  zoom: number
+  baseZoom: number
+  /** The zoom asked of the camera last, and whether a request is in flight:
+   *  a pinch asks many times a second, and only the latest matters. */
+  zoomWanted: number
+  zooming: boolean
 }
+
+/** How far a camera's own zoom reaches past where it started, in and out, as
+ *  factors: an iPhone's triple camera starts on its normal lens, with the
+ *  ultra-wide below and the telephoto above. */
+const maxOptical = (camera: Camera) => (camera.zoomRange ? camera.zoomRange.max / camera.baseZoom : 1)
+const minOptical = (camera: Camera) => (camera.zoomRange ? camera.zoomRange.min / camera.baseZoom : 1)
+
+/** How far the camera has actually zoomed, as a factor of where it started:
+ *  what the crop is worked out against, so it never runs ahead of the lens. */
+const opticalNow = (camera: Camera) => {
+  if (!camera.zoomRange) return 1
+  const now = (camera.track.getSettings() as MediaTrackSettings & { zoom?: number }).zoom
+  return typeof now === 'number' ? now / camera.baseZoom : 1
+}
+
+/** What a camera sends: its framed picture while framed, else the camera. */
+const sentTrack = (camera: Camera) => camera.framed?.track ?? camera.track
 
 /**
  * One media mesh membership: microphone + camera capture, WebRTC peers with
@@ -497,14 +533,20 @@ export class MediaSession {
       (c) => c.id === realId || c.id === deviceId,
     )
     const zoomRange = readZoomRange(track)
+    const startZoom = (track.getSettings() as MediaTrackSettings & { zoom?: number }).zoom
+    const baseZoom = zoomRange && typeof startZoom === 'number' ? startZoom : (zoomRange?.min ?? 1)
     const camera: Camera = {
       deviceId: realId,
       feedKey: savedEntry?.key ?? crypto.randomUUID(),
       label: track.label || `Camera ${this.cameras.size + 1}`,
       stream,
       track,
+      framing: FULL_FRAME,
+      framed: null,
       zoomRange,
-      zoom: zoomRange ? readZoom(track, zoomRange) : 1,
+      baseZoom,
+      zoomWanted: baseZoom,
+      zooming: false,
     }
     this.cameras.set(realId, camera)
     this.lastCameraStart = Date.now()
@@ -552,9 +594,10 @@ export class MediaSession {
     if (!camera) return
     this.cameras.delete(deviceId)
     for (const [, pc] of this.mesh.entries()) {
-      const sender = pc.getSenders().find((s) => s.track === camera.track)
+      const sender = pc.getSenders().find((s) => s.track === sentTrack(camera))
       if (sender) pc.removeTrack(sender) // triggers renegotiation
     }
+    camera.framed?.stop()
     camera.stream.getTracks().forEach((t) => t.stop())
     this.settings.savedCameras = this.settings.savedCameras.filter((c) => c.id !== deviceId)
     this.publishLocalFeeds()
@@ -759,7 +802,7 @@ export class MediaSession {
 
   private addCameraToPeer(peerId: string, pc: RTCPeerConnection, camera: Camera) {
     // sendEncodings at addTransceiver time so caps apply from the first frame.
-    const transceiver = pc.addTransceiver(camera.track, {
+    const transceiver = pc.addTransceiver(sentTrack(camera), {
       direction: 'sendonly',
       streams: [camera.stream],
       sendEncodings: [chooseEncoding(1280, 1280)],
@@ -838,7 +881,7 @@ export class MediaSession {
     const feeds: FeedMeta[] = []
     for (const transceiver of pc.getTransceivers()) {
       if (transceiver.mid === null || transceiver.sender.track?.kind !== 'video') continue
-      const camera = [...this.cameras.values()].find((c) => c.track === transceiver.sender.track)
+      const camera = [...this.cameras.values()].find((c) => sentTrack(c) === transceiver.sender.track)
       if (camera) feeds.push({ mid: transceiver.mid, feedId: camera.feedKey, label: camera.label })
     }
     this.deps.send({ t: 'rtc', to: peerId, data: { kind: 'feeds', feeds } })
@@ -850,21 +893,68 @@ export class MediaSession {
         feedId: c.feedKey,
         deviceId: c.deviceId,
         label: c.label,
-        stream: c.stream,
-        zoom: c.zoomRange ? { ...c.zoomRange, value: c.zoom } : null,
+        stream: c.framed?.stream ?? c.stream,
+        framing: c.framing,
+        maxFraming: maxOptical(c) * MAX_FRAMING_SCALE,
+        minFraming: minOptical(c),
         facing: facingOf(c.track.getSettings().facingMode, c.label),
       })),
     })
   }
 
-  /** Zoom one of our cameras: the camera's own zoom, so what everyone receives
-   *  changes. Nothing happens for a camera that cannot zoom. */
-  setCameraZoom = async (deviceId: string, zoom: number): Promise<void> => {
+  /**
+   * Frame one of our cameras: send only the chosen region of it, zoomed in.
+   *
+   * The camera's own zoom first — real optical detail; on a phone's
+   * multi-lens camera, the telephoto lens — as far as the region still fits
+   * in its view, which is centred. Whatever the optics cannot reach (further
+   * in, or off the middle) is cropped from the zoomed picture. Out, as wide as
+   * the camera's own zoom goes. Everyone receives the framed picture, and our
+   * own feed shows it. Nothing is drawn at the whole picture.
+   */
+  setCameraFraming = (deviceId: string, framing: Framing): void => {
     const camera = this.cameras.get(deviceId)
-    if (!camera?.zoomRange) return
-    camera.zoom = clampZoom(camera.zoomRange, zoom)
+    if (!camera) return
+    const was = sentTrack(camera)
+    camera.framing = clampFraming(framing, maxOptical(camera) * MAX_FRAMING_SCALE, minOptical(camera))
+    const optical = opticalFactor(camera.framing, maxOptical(camera), minOptical(camera))
+    if (camera.zoomRange) this.zoomTo(camera, camera.baseZoom * optical)
+    // Drawn for as long as it is framed at all, whether or not a crop is left
+    // after the optics: switching between the camera and the drawn picture
+    // mid-pinch blanks the picture, for everyone, every time it switches.
+    const cropNeeded = camera.framing !== FULL_FRAME
+    if (cropNeeded && !camera.framed) {
+      const make = this.deps.frameCamera ?? ((stream: MediaStream, crop: () => Framing) => new FramedCamera(stream, crop))
+      camera.framed = make(camera.stream, () => residualFraming(camera.framing, opticalNow(camera)))
+    } else if (!cropNeeded && camera.framed) {
+      camera.framed.stop()
+      camera.framed = null
+    }
+    const now = sentTrack(camera)
+    if (now !== was) {
+      // Swapped in place: no renegotiation, and the receiver's feed stays the
+      // same feed.
+      for (const [, pc] of this.mesh.entries()) {
+        void pc.getSenders().find((sender) => sender.track === was)?.replaceTrack(now)
+      }
+    }
     this.publishLocalFeeds()
-    await applyZoom(camera.track, camera.zoom)
+  }
+
+  /** Ask the camera for a zoom; while one request is in flight, only the
+   *  latest asked for follows it. */
+  private zoomTo(camera: Camera, zoom: number) {
+    camera.zoomWanted = zoom
+    if (camera.zooming) return
+    camera.zooming = true
+    void (async () => {
+      let applied: number | null = null
+      while (applied !== camera.zoomWanted && this.cameras.get(camera.deviceId) === camera) {
+        applied = camera.zoomWanted
+        await applyZoom(camera.track, applied)
+      }
+      camera.zooming = false
+    })()
   }
 
   private handleRtc(from: string, rawData: unknown) {
@@ -911,7 +1001,7 @@ export class MediaSession {
     const camera = [...this.cameras.values()].find((c) => c.feedKey === feedId)
     const pc = this.mesh.get(peerId)
     if (!camera || !pc) return Promise.resolve(false)
-    const sender = pc.getSenders().find((s) => s.track === camera.track)
+    const sender = pc.getSenders().find((s) => s.track === sentTrack(camera))
     if (!sender) return Promise.resolve(false)
     return applyViewToSender(sender, camera.track.getSettings().width ?? 1280, width)
   }

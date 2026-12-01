@@ -17,6 +17,9 @@ export interface StageTile {
   /** The call's element for this camera, or null for a person tile (drawn as
    *  their initial). */
   video: HTMLVideoElement | null
+  /** Shown as a mirror (our own camera facing us), so a finger's left is the
+   *  camera's right. */
+  mirrored: boolean
   self: boolean
 }
 
@@ -55,6 +58,7 @@ export function stageTiles(
           peerId: device.id,
           feedId: feed.feedId,
           video: feed.video,
+          mirrored: false,
           self: false,
         })
       }
@@ -75,6 +79,7 @@ export function stageTiles(
         peerId: self ? null : peer.id,
         feedId: null,
         video: null,
+        mirrored: false,
         self,
       })
     }
@@ -87,6 +92,7 @@ export function stageTiles(
         peerId: self ? null : peer.id,
         feedId: feed.feedId,
         video: feed.video,
+        mirrored: feed.mirrored,
         self,
       })
     }
