@@ -89,3 +89,78 @@ describe('a camera the browser ends', () => {
     session.stop()
   })
 })
+
+describe('switching camera', () => {
+  test('is the same feed showing another lens: it keeps its place, on every screen', async () => {
+    // A feed is placed by its id, here and on everyone else's screen; a new
+    // id for every switch threw the window somewhere else each time.
+    const { session } = startedSession(IPHONE)
+    await session.enableCamera('cam-1')
+    const feed = session.getSnapshot().localFeeds[0].feedId
+    await session.enableCamera('cam-2')
+    expect(session.getSnapshot().localFeeds.map((f) => [f.deviceId, f.feedId])).toEqual([['cam-2', feed]])
+    session.stop()
+  })
+
+  test('CONTROL: a camera added beside another is a feed of its own', async () => {
+    const { session } = startedSession()
+    await session.enableCamera('cam-1')
+    await session.enableCamera('cam-2')
+    const [a, b] = session.getSnapshot().localFeeds
+    expect(a.feedId).not.toBe(b.feedId)
+    session.stop()
+  })
+})
+
+describe('switching camera, underneath', () => {
+  test("swaps the camera inside the same feed: what is sent changes in place, nobody renegotiates", async () => {
+    // Off and on again, the feed vanished for a moment: our own tile was
+    // rebuilt, and every other screen renegotiated and rebuilt its window.
+    const { session, cameras, pcs } = startedSession(IPHONE)
+    await session.enableCamera('cam-1')
+    const pc = pcs[0]
+    const senders = pc.senders.length
+    const seen: number[] = []
+    session.subscribe(() => seen.push(session.getSnapshot().localFeeds.length))
+    await session.enableCamera('cam-2')
+    expect(seen.every((n) => n === 1)).toBe(true)
+    expect(pc.senders.length).toBe(senders)
+    expect(pc.senders.map((s) => s.track)).toContain(cameras.get('cam-2'))
+    expect(pc.senders.map((s) => s.track)).not.toContain(cameras.get('cam-1'))
+    expect(cameras.get('cam-1')!.stopped).toBe(true)
+    session.stop()
+  })
+
+  test('starts the new camera unframed: it sees another picture', async () => {
+    const { session, framed } = startedSession(IPHONE)
+    await session.enableCamera('cam-1')
+    session.setCameraFraming('cam-1', { scale: 2, cx: 0.3, cy: 0.3 })
+    await session.enableCamera('cam-2')
+    expect(session.getSnapshot().localFeeds[0].framing).toEqual({ scale: 1, cx: 0.5, cy: 0.5 })
+    expect(framed[0].stopped).toBe(true)
+    session.stop()
+  })
+})
+
+describe("a phone's one feed", () => {
+  test('keeps one identity for the whole call: off and on again, on another camera, it is the same window', async () => {
+    const { session } = startedSession(IPHONE)
+    await session.enableCamera('cam-1')
+    const feed = session.getSnapshot().localFeeds[0].feedId
+    session.disableCamera('cam-1')
+    await session.enableCamera('cam-2')
+    expect(session.getSnapshot().localFeeds[0].feedId).toBe(feed)
+    session.stop()
+  })
+
+  test('a camera that will not open on a switch is tried again before the feed is given up', async () => {
+    // The camera just let go may still be busy when the next one is asked for.
+    const { session, refuseNext } = startedSession(IPHONE)
+    await session.enableCamera('cam-1')
+    const feed = session.getSnapshot().localFeeds[0].feedId
+    refuseNext(1)
+    await session.enableCamera('cam-2')
+    expect(session.getSnapshot().localFeeds.map((f) => [f.deviceId, f.feedId])).toEqual([['cam-2', feed]])
+    session.stop()
+  })
+})

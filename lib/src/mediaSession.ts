@@ -174,6 +174,10 @@ function capturesOneCameraAtATime(): boolean {
   return /iPhone|iPad|iPod/.test(nav.userAgent) || (/Macintosh/.test(nav.userAgent) && nav.maxTouchPoints > 1)
 }
 
+/** How long a switch waits before asking again for a camera that would not
+ *  open: the one just let go may still be busy. */
+const SWITCH_RETRY_MS = 400
+
 /** How soon after another camera starts a mute counts as being taken over. */
 const TAKEOVER_WINDOW_MS = 3000
 
@@ -244,6 +248,8 @@ export class MediaSession {
   private cameras = new Map<string, Camera>()
   /** When the latest camera started, to tell a takeover from a locked phone. */
   private lastCameraStart = 0
+  /** The identity of the one camera feed, on a device that runs one at a time. */
+  private soleFeedKey: string | null = null
   private feedRegistry = new FeedRegistry<MediaStream>()
   private analysers = new Map<string, AnalyserNode>()
   /** The source feeding each analyser, disconnected when it is replaced or its
@@ -499,14 +505,20 @@ export class MediaSession {
 
   enableCamera = async (deviceId: string): Promise<void> => {
     if (this.cameras.has(deviceId)) return
-    // One at a time: let the others go first, so the device is free for this
-    // one rather than muting them into black tiles.
-    if (this.snapshot.oneCameraAtATime) {
-      for (const other of [...this.cameras.keys()]) this.disableCamera(other)
+    // One at a time: switching, not adding. The new camera takes the place of
+    // the one on, inside the same feed: the same identity (the feed's place,
+    // here and on everyone else's screen, goes by it), the same element on our
+    // own tile, and the same outgoing video, its track swapped in place — no
+    // renegotiation, so nobody's window is rebuilt. The old camera stops
+    // first, so the device is free for the new one rather than muting it.
+    const replacing = this.snapshot.oneCameraAtATime ? [...this.cameras.values()][0] : undefined
+    if (replacing) {
+      for (const other of [...this.cameras.values()].slice(1)) this.disableCamera(other.deviceId)
+      replacing.framed?.stop()
+      replacing.stream.getTracks().forEach((t) => t.stop())
     }
-    let stream: MediaStream
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({
+    const open = () =>
+      navigator.mediaDevices.getUserMedia({
         video: {
           // Pre-permission device lists can have empty ids (Safari); ask for
           // any camera then and identify it from the acquired track.
@@ -516,7 +528,18 @@ export class MediaSession {
           frameRate: { ideal: 30 },
         },
       })
+    let stream: MediaStream
+    try {
+      stream = await open().catch(async (first: unknown) => {
+        // Switching: the camera just let go may still be busy. Once more,
+        // after a moment, before the feed is given up.
+        if (!replacing) throw first
+        await new Promise((resolve) => setTimeout(resolve, SWITCH_RETRY_MS))
+        return open()
+      })
     } catch {
+      // The camera being replaced is already stopped: its feed goes too.
+      if (replacing) this.disableCamera(replacing.deviceId)
       // Device gone or refused; forget it so we stop retrying on rejoin. The
       // forgetting is right and doing it in silence was not (dndtable#233): the camera
       // vanishes from the panel with no account of why.
@@ -528,7 +551,9 @@ export class MediaSession {
     // Key the feed by the id the track actually reports, so the device list
     // (which may only expose real ids after this permission) matches it.
     const realId = track.getSettings().deviceId || deviceId || `cam-${this.cameras.size + 1}`
-    if (this.stopped || this.cameras.has(realId)) {
+    // Turned off while the new camera opened: nothing to switch any more.
+    const gone = replacing && this.cameras.get(replacing.deviceId) !== replacing
+    if (this.stopped || gone || (this.cameras.has(realId) && this.cameras.get(realId) !== replacing)) {
       stream.getTracks().forEach((t) => t.stop())
       return
     }
@@ -543,7 +568,10 @@ export class MediaSession {
     const baseZoom = zoomRange && typeof startZoom === 'number' ? startZoom : (zoomRange?.min ?? 1)
     const camera: Camera = {
       deviceId: realId,
-      feedKey: savedEntry?.key ?? crypto.randomUUID(),
+      // A device that runs one camera at a time has one camera feed, and one
+      // identity for it all call: off and on again, on another camera, it is
+      // the same window, here and on every other screen.
+      feedKey: replacing?.feedKey ?? (this.snapshot.oneCameraAtATime ? this.soleFeedKey : null) ?? savedEntry?.key ?? crypto.randomUUID(),
       label: track.label || `Camera ${this.cameras.size + 1}`,
       stream,
       track,
@@ -554,12 +582,23 @@ export class MediaSession {
       zoomWanted: baseZoom,
       zooming: false,
     }
-    this.cameras.set(realId, camera)
+    if (replacing) {
+      const was = sentTrack(replacing)
+      this.cameras.delete(replacing.deviceId)
+      this.settings.savedCameras = this.settings.savedCameras.filter((c) => c.id !== replacing.deviceId)
+      this.cameras.set(realId, camera)
+      for (const [, pc] of this.mesh.entries()) {
+        void pc.getSenders().find((sender) => sender.track === was)?.replaceTrack(track)
+      }
+    } else {
+      this.cameras.set(realId, camera)
+      for (const [peerId, pc] of this.mesh.entries()) {
+        if (!this.deps.isDevice(peerId)) this.addCameraToPeer(peerId, pc, camera)
+      }
+    }
+    if (this.snapshot.oneCameraAtATime) this.soleFeedKey = camera.feedKey
     this.lastCameraStart = Date.now()
     this.watchTakeover(camera)
-    for (const [peerId, pc] of this.mesh.entries()) {
-      if (!this.deps.isDevice(peerId)) this.addCameraToPeer(peerId, pc, camera)
-    }
     // Persist id AND label AND the stable key: ids rotate between browser
     // sessions (Safari by design); the label re-resolves the device and the
     // key keeps feed identity — and therefore tile layouts — stable.

@@ -27,7 +27,8 @@ class FakeSender {
   async setParameters(p: Params): Promise<void> {
     this.applied.push(p)
   }
-  replaceTrack(): Promise<void> {
+  replaceTrack(track: unknown): Promise<void> {
+    this.track = track
     return Promise.resolve()
   }
 }
@@ -133,12 +134,18 @@ export class FakeCamTrack extends EventTarget {
  *  microphone is refused, which keeps a real AudioContext out entirely. */
 function fakeStack(device: { userAgent: string; maxTouchPoints: number }) {
   const cameras = new Map<string, FakeCamTrack>()
+  /** How many of the next camera requests fail, as a camera still busy does. */
+  const refusing = { count: 0 }
   vi.stubGlobal('RTCPeerConnection', FakePc)
   vi.stubGlobal('navigator', {
     ...device,
     mediaDevices: {
       getUserMedia: async (c: { video?: { deviceId?: { exact?: string } } }) => {
         if (!c.video) throw new Error('no mic')
+        if (refusing.count > 0) {
+          refusing.count -= 1
+          throw new DOMException('Could not start video source', 'NotReadableError')
+        }
         const track = new FakeCamTrack(c.video.deviceId?.exact ?? 'cam-1')
         cameras.set(track.deviceId, track)
         return { getTracks: () => [track], getVideoTracks: () => [track], getAudioTracks: () => [] }
@@ -148,7 +155,7 @@ function fakeStack(device: { userAgent: string; maxTouchPoints: number }) {
       removeEventListener: () => {},
     },
   })
-  return { cameras }
+  return { cameras, refuseNext: (n: number) => void (refusing.count = n) }
 }
 
 /** A desktop browser unless told otherwise. */
@@ -157,7 +164,7 @@ const DESKTOP = { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Ch
 export function startedSession(device = DESKTOP) {
   FakePc.made = []
   FakePc.startState = 'connected'
-  const { cameras } = fakeStack(device)
+  const { cameras, refuseNext } = fakeStack(device)
   let onRtc: ((from: string, data: unknown) => void) | null = null
   const sent: ClientMessage[] = []
   const store = new Map<string, string>()
@@ -193,6 +200,6 @@ export function startedSession(device = DESKTOP) {
   // `start` only greets the room once a microphone is acquired, and this
   // session has none; `rejoin` is the other door to the same mesh.
   session.rejoin({ iceServers: [{ urls: ['stun:one'] }], inRoom: ['me', 'bob'] })
-  return { session, sent, cameras, framed, deliver: (data: unknown) => onRtc?.('bob', data) }
+  return { session, sent, cameras, framed, refuseNext, pcs: FakePc.made, deliver: (data: unknown) => onRtc?.('bob', data) }
 }
 
