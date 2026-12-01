@@ -4,9 +4,9 @@ import {
   moveTile,
   MIN_TILE_W,
   placeNew,
+  MIN_TILE_H,
   resizeTile,
   snapRect,
-  snapWidth,
   TILE_ASPECT,
   type Rect,
 } from '../src/freeLayout.js'
@@ -60,36 +60,6 @@ describe('snapRect', () => {
   })
 })
 
-describe('snapWidth', () => {
-  test("snaps to a nearby tile's exact width", () => {
-    // Same row, widths 307 vs 300: within threshold, adopt the neighbour's.
-    const moving = { x: 0, y: 0, w: 307, h: 307 / TILE_ASPECT }
-    const other = { x: 400, y: 0, w: 300, h: 300 / TILE_ASPECT }
-    expect(snapWidth(moving, [other], 12)).toBe(300)
-  })
-
-  test("snaps the right edge onto a neighbour's left edge", () => {
-    const moving = { x: 0, y: 0, w: 394, h: 394 / TILE_ASPECT }
-    const other = { x: 400, y: 10, w: 200, h: 200 / TILE_ASPECT }
-    expect(snapWidth(moving, [other], 12)).toBe(400)
-  })
-
-  test("snaps the bottom edge (height follows width) onto a neighbour's bottom", () => {
-    // Neighbour below-right spans y 90..180; our bottom lands there at w=320.
-    const moving = { x: 0, y: 0, w: 315, h: 315 / TILE_ASPECT }
-    const other = { x: 100, y: 90, w: 160, h: 90 }
-    expect(snapWidth(moving, [other], 12)).toBe(320)
-  })
-
-  test('leaves the width alone beyond the threshold or with far-away tiles', () => {
-    const moving = { x: 0, y: 0, w: 350, h: 350 / TILE_ASPECT }
-    expect(snapWidth(moving, [{ x: 400, y: 0, w: 300, h: 169 }], 12)).toBe(350)
-    // Same width-ish but 800px below: not a neighbour, no snap.
-    expect(snapWidth(moving, [{ x: 0, y: 900, w: 345, h: 194 }], 12)).toBe(350)
-  })
-})
-
-
 describe('moving a feed', () => {
   test('follows the finger, then snaps to a neighbour within reach', () => {
     expect(moveTile(tile(100, 100), 50, 20, [], stage)).toEqual({ ...tile(150, 120) })
@@ -106,16 +76,26 @@ describe('moving a feed', () => {
 })
 
 describe('sizing a feed', () => {
-  test('from its corner, keeping 16:9', () => {
-    const grown = resizeTile(tile(100, 100), 80, [], stage)
-    expect(grown.w).toBe(400)
-    expect(grown.h).toBeCloseTo(225)
+  test('from its corner, width and height each as dragged: any shape', () => {
+    const sized = resizeTile(tile(100, 100), -80, 120, [], stage)
+    expect([sized.x, sized.y, sized.w, sized.h]).toEqual([100, 100, 240, 300])
+  })
+
+  test("the right and bottom edges snap to a neighbour's edges and to the stage's", () => {
+    const neighbour = { x: 600, y: 100, w: 200, h: 200 }
+    // Right edge dragged to 592: snaps onto the neighbour's left edge at 600.
+    expect(resizeTile(tile(100, 100), 172, 0, [neighbour], stage).w).toBe(500)
+    // Bottom edge dragged to 292, above a feed whose top is at 300: snaps onto it.
+    expect(resizeTile(tile(100, 100), 0, 12, [{ x: 150, y: 300, w: 200, h: 100 }], stage).h).toBe(200)
+    // Right edge 8 px short of the stage's: snaps flush.
+    expect(resizeTile(tile(100, 100), 572, 0, [], stage).w).toBe(900)
   })
 
   test('never smaller than a readable minimum, never past the stage', () => {
-    expect(resizeTile(tile(100, 100), -1000, [], stage).w).toBe(MIN_TILE_W)
-    // 600 tall, from y=100: at most 500 tall, so 888.9 wide; and 900 from x=100.
-    expect(resizeTile(tile(100, 100), 5000, [], stage).w).toBeCloseTo(500 * TILE_ASPECT)
+    const small = resizeTile(tile(100, 100), -1000, -1000, [], stage)
+    expect([small.w, small.h]).toEqual([MIN_TILE_W, MIN_TILE_H])
+    const big = resizeTile(tile(100, 100), 5000, 5000, [], stage)
+    expect([big.w, big.h]).toEqual([900, 500])
   })
 })
 
@@ -139,15 +119,15 @@ describe('the layout of a room', () => {
     const storage = memoryStorage()
     const layout = new FreeLayout(storage, 'r1')
     expect(layout.placements()).toBeNull()
-    layout.save(new Map([['ann/cam', { x: 0.1, y: 0.2, w: 0.3, z: 2 }]]))
-    expect(new FreeLayout(storage, 'r1').placements()).toEqual(new Map([['ann/cam', { x: 0.1, y: 0.2, w: 0.3, z: 2 }]]))
+    layout.save(new Map([['ann/cam', { x: 0.1, y: 0.2, w: 0.3, h: 0.25, z: 2 }]]))
+    expect(new FreeLayout(storage, 'r1').placements()).toEqual(new Map([['ann/cam', { x: 0.1, y: 0.2, w: 0.3, h: 0.25, z: 2 }]]))
     expect(new FreeLayout(storage, 'r2').placements()).toBeNull()
   })
 
   test('Arrange puts it back to the grid', () => {
     const storage = memoryStorage()
     const layout = new FreeLayout(storage, 'r1')
-    layout.save(new Map([['ann/cam', { x: 0.1, y: 0.2, w: 0.3, z: 1 }]]))
+    layout.save(new Map([['ann/cam', { x: 0.1, y: 0.2, w: 0.3, h: 0.25, z: 1 }]]))
     layout.clear()
     expect(new FreeLayout(storage, 'r1').placements()).toBeNull()
   })
@@ -156,7 +136,7 @@ describe('the layout of a room', () => {
     const storage = memoryStorage()
     storage.setItem('screen-sharing:layout:r1', '{nope')
     expect(new FreeLayout(storage, 'r1').placements()).toBeNull()
-    storage.setItem('screen-sharing:layout:r1', JSON.stringify({ a: { x: 0.1, y: 0.1, w: 0.2, z: 1 }, b: { x: 'no' } }))
+    storage.setItem('screen-sharing:layout:r1', JSON.stringify({ a: { x: 0.1, y: 0.1, w: 0.2, h: 0.2, z: 1 }, b: { x: 'no' } }))
     expect([...new FreeLayout(storage, 'r1').placements()!.keys()]).toEqual(['a'])
   })
 })

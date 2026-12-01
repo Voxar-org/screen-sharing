@@ -2,7 +2,8 @@ import type { KeyValueStorage } from '@screen-sharing/lib'
 
 /**
  * Feeds placed freely on the stage: moved by their name bar, sized from their
- * corner, every edge snapping to a neighbour's or to the stage's. Rects are in
+ * corner to any shape, every edge snapping to a neighbour's or to the
+ * stage's. Rects are in
  * stage pixels while a hand moves them; they are kept as fractions of the
  * stage, so a layout survives the window changing size.
  */
@@ -16,12 +17,13 @@ export interface Rect {
 
 export type Size = { w: number; h: number }
 
-/** Tiles are 16:9, so a snapped arrangement stays tidy. */
+/** A new feed's shape, until it is sized: the usual camera's. */
 export const TILE_ASPECT = 16 / 9
 /** Edges closer than this snap together. */
 export const SNAP_PX = 12
 /** Smaller than this, a face and a name no longer read. */
 export const MIN_TILE_W = 120
+export const MIN_TILE_H = 68
 /** Edges within this distance across count as neighbours for snapping. */
 const NEARBY_PX = 24
 
@@ -63,29 +65,31 @@ export function snapRect(moving: Rect, others: Rect[], threshold = SNAP_PX): { x
 }
 
 /**
- * Snap a width being resized from the bottom-right corner: adopt a
- * neighbour's exact width, land the right edge on a neighbour's left or right
- * edge, or (height follows width) land the bottom edge on a neighbour's top
- * or bottom. Nearest candidate within the threshold wins. (From dndtable.)
+ * Snap the right and bottom edges of a rect being resized from its corner,
+ * each on its own: onto a neighbour's facing or matching edge (a neighbour
+ * alongside, for the right edge; above or below, for the bottom), nearest
+ * within the threshold.
  */
-export function snapWidth(moving: Rect, others: Rect[], threshold = SNAP_PX): number {
-  let best: { dist: number; w: number } | null = null
-  const consider = (w: number, dist: number) => {
-    if (w > 0 && dist <= threshold && (best === null || dist < best.dist)) best = { dist, w }
-  }
+export function snapCorner(moving: Rect, others: Rect[], threshold = SNAP_PX): { right: number; bottom: number } {
+  let right = { dist: Infinity, at: moving.x + moving.w }
+  let bottom = { dist: Infinity, at: moving.y + moving.h }
   for (const other of others) {
     const xNear = overlap(moving.x, moving.x + moving.w, other.x, other.x + other.w) > -NEARBY_PX
     const yNear = overlap(moving.y, moving.y + moving.h, other.y, other.y + other.h) > -NEARBY_PX
     if (yNear) {
-      for (const w of [other.w, other.x - moving.x, other.x + other.w - moving.x]) consider(w, Math.abs(moving.w - w))
+      for (const at of [other.x, other.x + other.w]) {
+        const dist = Math.abs(moving.x + moving.w - at)
+        if (dist <= threshold && dist < right.dist) right = { dist, at }
+      }
     }
     if (xNear) {
-      for (const w of [(other.y - moving.y) * TILE_ASPECT, (other.y + other.h - moving.y) * TILE_ASPECT]) {
-        consider(w, Math.abs(moving.w - w) / TILE_ASPECT)
+      for (const at of [other.y, other.y + other.h]) {
+        const dist = Math.abs(moving.y + moving.h - at)
+        if (dist <= threshold && dist < bottom.dist) bottom = { dist, at }
       }
     }
   }
-  return best === null ? moving.w : (best as { dist: number; w: number }).w
+  return { right: right.at, bottom: bottom.at }
 }
 
 /** The stage's own edges, as neighbours to snap to: four thin rects outside it. */
@@ -109,13 +113,16 @@ export function moveTile(start: Rect, dx: number, dy: number, others: Rect[], st
   }
 }
 
-/** A feed sized from its bottom-right corner by `dw`: 16:9, snapped, at least
- *  readable, and never past the stage. */
-export function resizeTile(start: Rect, dw: number, others: Rect[], stage: Size): Rect {
-  const max = Math.max(MIN_TILE_W, Math.min(stage.w - start.x, (stage.h - start.y) * TILE_ASPECT))
-  const wanted = { ...start, w: start.w + dw, h: (start.w + dw) / TILE_ASPECT }
-  const w = Math.min(max, Math.max(MIN_TILE_W, snapWidth(wanted, [...others, ...stageEdges(stage)])))
-  return { ...start, w, h: w / TILE_ASPECT }
+/** A feed sized from its bottom-right corner by (dw, dh): any shape, each
+ *  edge snapped, at least readable, and never past the stage. */
+export function resizeTile(start: Rect, dw: number, dh: number, others: Rect[], stage: Size): Rect {
+  const wanted = { ...start, w: start.w + dw, h: start.h + dh }
+  const { right, bottom } = snapCorner(wanted, [...others, ...stageEdges(stage)])
+  return {
+    ...start,
+    w: Math.min(stage.w - start.x, Math.max(MIN_TILE_W, right - start.x)),
+    h: Math.min(stage.h - start.y, Math.max(MIN_TILE_H, bottom - start.y)),
+  }
 }
 
 function overlaps(a: Rect, b: Rect): boolean {
@@ -134,18 +141,20 @@ export function placeNew(size: Size, occupied: Rect[], stage: Size): Rect {
   return { x: Math.min(step, Math.max(0, stage.w - size.w)), y: Math.min(step, Math.max(0, stage.h - size.h)), ...size }
 }
 
-/** Where a feed sits, as fractions of the stage; `z` orders overlaps. */
+/** Where a feed sits and its size, as fractions of the stage; `z` orders
+ *  overlaps. */
 export interface Placement {
   x: number
   y: number
   w: number
+  h: number
   z: number
 }
 
 function isPlacement(value: unknown): value is Placement {
   if (typeof value !== 'object' || value === null) return false
   const p = value as Record<string, unknown>
-  return ['x', 'y', 'w', 'z'].every((k) => typeof p[k] === 'number' && Number.isFinite(p[k]))
+  return ['x', 'y', 'w', 'h', 'z'].every((k) => typeof p[k] === 'number' && Number.isFinite(p[k]))
 }
 
 /** One room's free layout, kept on this device. None stored: the grid. */

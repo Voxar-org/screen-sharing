@@ -271,13 +271,14 @@ describe('placing feeds freely', () => {
     expect(rectOf(tile('Ana')).w).toBe(before.ana.w)
   })
 
-  test('a feed is sized from its corner, staying 16:9', async () => {
+  test('a feed is sized from its corner to any shape', async () => {
     const { tile } = await laidOut()
     const before = rectOf(tile('Tester'))
-    await mouseDrag(tile('Tester').querySelector('.tile-resize')!, -120, 0)
-    await expect.poll(() => rectOf(tile('Tester')).w).toBeLessThan(before.w - 60)
+    // Narrower and taller: a phone held upright, say.
+    await mouseDrag(tile('Tester').querySelector('.tile-resize')!, -150, 120)
+    await expect.poll(() => rectOf(tile('Tester')).w).toBeLessThan(before.w - 80)
     const after = rectOf(tile('Tester'))
-    expect(after.h).toBeCloseTo((after.w * 9) / 16, -1)
+    expect(after.h).toBeGreaterThan(before.h + 60)
     expect([after.x, after.y]).toEqual([before.x, before.y])
   })
 

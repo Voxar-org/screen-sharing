@@ -65,8 +65,8 @@ export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, 
   const [placements, setPlacements] = useState<Map<string, Placement> | null>(() => layout.placements())
   useEffect(() => setPlacements(layout.placements()), [layout])
   const tileEls = useRef(new Map<string, HTMLElement>())
-  const rectFor = (p: Placement): Rect => ({ x: p.x * width, y: p.y * height, w: p.w * width, h: (p.w * width) / TILE_ASPECT })
-  const placementFor = (r: Rect, z: number): Placement => ({ x: r.x / width, y: r.y / height, w: r.w / width, z })
+  const rectFor = (p: Placement): Rect => ({ x: p.x * width, y: p.y * height, w: p.w * width, h: p.h * height })
+  const placementFor = (r: Rect, z: number): Placement => ({ x: r.x / width, y: r.y / height, w: r.w / width, h: r.h / height, z })
   // Newcomers to a free layout go into the first place nobody is in.
   const placed = new Map<string, Placement>(placements ?? [])
   if (placements && width > 0) {
@@ -122,7 +122,7 @@ export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, 
     const next =
       h.kind === 'move'
         ? moveTile(h.start, e.clientX - h.x, e.clientY - h.y, h.others, stage)
-        : resizeTile(h.start, e.clientX - h.x, h.others, stage)
+        : resizeTile(h.start, e.clientX - h.x, e.clientY - h.y, h.others, stage)
     setPlacements(new Map(h.base).set(h.key, placementFor(next, h.base.get(h.key)!.z)))
   }
   const handUp = () => {
