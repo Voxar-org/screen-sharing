@@ -386,6 +386,10 @@ function TileView({
       }}
       onPointerDown={(e) => {
         const g = gesture.current
+        // The first finger of a touch starts a new gesture: anything still in
+        // the list is a finger whose lifting never arrived (iOS can take a
+        // touch over without saying), and would make every pinch count three.
+        if (e.isPrimary) g.points.clear()
         g.points.set(e.pointerId, local(e))
         if (g.points.size === 1) g.moved = false
         if (camera && g.points.size === 1) g.framing = camera.framing
@@ -412,6 +416,7 @@ function TileView({
       }}
       onPointerUp={(e) => void gesture.current.points.delete(e.pointerId)}
       onPointerCancel={(e) => void gesture.current.points.delete(e.pointerId)}
+      onLostPointerCapture={(e) => void gesture.current.points.delete(e.pointerId)}
       aria-label={`${tile.title}${tile.self ? ' (you)' : ''}${spotlit ? ', spotlit' : ''}`}
       title={spotlit ? 'Back to everyone' : 'Spotlight'}
     >

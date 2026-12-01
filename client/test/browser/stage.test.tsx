@@ -223,6 +223,18 @@ describe('pinching a video', () => {
     expect(scaleOf(tile('Tester'))).toBe(1)
   })
 
+  test('a finger whose lifting never arrived does not break every pinch after it', async () => {
+    // iOS can take a touch over without telling the page it ended. Left in
+    // the gesture's list, that finger made every later pinch count three.
+    const { tile } = await withCameras()
+    for (const pointerId of [41, 42]) {
+      tile('Ana').dispatchEvent(new PointerEvent('pointerdown', { pointerId, pointerType: 'touch', isPrimary: pointerId === 41, bubbles: true, clientX: 50, clientY: 50 }))
+    }
+    const { x, y } = await centreOf(tile('Ana'))
+    await pinch([{ x: x - 20, y }, { x: x + 20, y }], [{ x: x - 80, y }, { x: x + 80, y }])
+    await expect.poll(() => scaleOf(tile('Ana'))).toBeGreaterThan(2)
+  })
+
   test('a pinch is not a click: the tile is not spotlit by it', async () => {
     const { tile } = await withCameras()
     const before = tile('Ana').getBoundingClientRect().width
