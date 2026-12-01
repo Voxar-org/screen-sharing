@@ -89,9 +89,12 @@ export function stageTiles(
         self,
       })
     }
-    for (const feed of feeds) {
+    feeds.forEach((feed, i) => {
       tiles.push({
-        key: `${peer.id}/${feed.feedId}`,
+        // A person's first tile is theirs, camera or not: turning a camera on
+        // or off, or switching it, never moves their window. A second camera
+        // is a tile of its own.
+        key: i === 0 ? `${peer.id}/person` : `${peer.id}/${feed.feedId}`,
         title,
         color,
         speakingId: peer.id,
@@ -102,7 +105,7 @@ export function stageTiles(
         crop: feed.crop,
         self,
       })
-    }
+    })
     deviceTiles(peer.id)
   }
   // Devices whose owner is no longer here.
@@ -133,4 +136,42 @@ export function fitGrid(
     if (tileW > best.width) best = { cols, width: tileW, height: tileW / aspect }
   }
   return best
+}
+
+export interface TileRect {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+/** The grid's tiles: rows of the fitted size, each row centred (the last may
+ *  be short), the whole block centred on the stage. */
+export function gridRects(count: number, width: number, height: number, gap: number): TileRect[] {
+  const fit = fitGrid(count, width, height, gap)
+  if (fit.cols === 0) return []
+  const rows = Math.ceil(count / fit.cols)
+  const blockH = rows * fit.height + (rows - 1) * gap
+  const top = (height - blockH) / 2
+  const rects: TileRect[] = []
+  for (let i = 0; i < count; i++) {
+    const row = Math.floor(i / fit.cols)
+    const inRow = row === rows - 1 ? count - row * fit.cols : fit.cols
+    const rowW = inRow * fit.width + (inRow - 1) * gap
+    const col = i - row * fit.cols
+    rects.push({ x: (width - rowW) / 2 + col * (fit.width + gap), y: top + row * (fit.height + gap), w: fit.width, h: fit.height })
+  }
+  return rects
+}
+
+/** Spotlit: one tile as large as fits above a strip, the rest in the strip
+ *  (a fifth of the height, within reason), the two centred together. */
+export function spotRects(rest: number, width: number, height: number, gap: number): { main: TileRect; strip: TileRect[] } {
+  const stripH = rest > 0 ? Math.min(140, Math.max(72, height * 0.2)) : 0
+  const below = stripH > 0 ? gap + stripH : 0
+  const fit = fitGrid(1, width, height - below, gap)
+  const top = (height - (fit.height + below)) / 2
+  const main = { x: (width - fit.width) / 2, y: top, w: fit.width, h: fit.height }
+  const strip = gridRects(rest, width, stripH, gap).map((r) => ({ ...r, y: r.y + top + fit.height + gap }))
+  return { main, strip }
 }

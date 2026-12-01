@@ -151,6 +151,16 @@ export interface Placement {
   z: number
 }
 
+/** Bring a feed to the front: the order renumbered 1…n with it last, so the
+ *  numbers never grow past the page's own layers (the Arrange button, the
+ *  room's note). */
+export function raise(placements: ReadonlyMap<string, Placement>, key: string): Map<string, Placement> {
+  const order = [...placements].filter(([k]) => k !== key).sort(([, a], [, b]) => a.z - b.z)
+  const mine = placements.get(key)
+  if (mine) order.push([key, mine])
+  return new Map(order.map(([k, p], i) => [k, { ...p, z: i + 1 }]))
+}
+
 function isPlacement(value: unknown): value is Placement {
   if (typeof value !== 'object' || value === null) return false
   const p = value as Record<string, unknown>

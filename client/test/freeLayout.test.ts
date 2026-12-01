@@ -4,6 +4,7 @@ import {
   moveTile,
   MIN_TILE_W,
   placeNew,
+  raise,
   MIN_TILE_H,
   resizeTile,
   snapRect,
@@ -138,5 +139,15 @@ describe('the layout of a room', () => {
     expect(new FreeLayout(storage, 'r1').placements()).toBeNull()
     storage.setItem('screen-sharing:layout:r1', JSON.stringify({ a: { x: 0.1, y: 0.1, w: 0.2, h: 0.2, z: 1 }, b: { x: 'no' } }))
     expect([...new FreeLayout(storage, 'r1').placements()!.keys()]).toEqual(['a'])
+  })
+})
+
+describe('bringing a feed to the front', () => {
+  test('renumbers the order instead of counting up forever', () => {
+    const p = (z: number) => ({ x: 0, y: 0, w: 0.1, h: 0.1, z })
+    let layout = new Map([['a', p(1)], ['b', p(2)], ['c', p(3)]])
+    for (let i = 0; i < 100; i++) layout = raise(layout, i % 2 ? 'a' : 'b')
+    expect([...layout.values()].map((x) => x.z).sort()).toEqual([1, 2, 3])
+    expect(layout.get('a')!.z).toBe(3)
   })
 })

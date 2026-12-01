@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import type { CallVideo } from '@screen-sharing/lib'
 import type { Peer, RemoteDevice } from '@screen-sharing/protocol'
-import { fitGrid, stageTiles } from '../src/stageTiles.js'
+import { fitGrid, gridRects, spotRects, stageTiles } from '../src/stageTiles.js'
 
 // What the call screen shows, before any DOM: one tile per person — their
 // cameras, or themselves when they have none — and a grid that gives those
@@ -42,8 +42,8 @@ describe('the tiles on stage', () => {
       [video(null, 'f1'), video('device:1', 'p1'), video('bob', 'b1')],
     )
     expect(tiles.map((t) => [t.key, t.title, t.peerId, t.speakingId])).toEqual([
-      ['ann/f1', 'Ann', null, 'ann'],
-      ['bob/b1', 'Bob', 'bob', 'bob'],
+      ['ann/person', 'Ann', null, 'ann'],
+      ['bob/person', 'Bob', 'bob', 'bob'],
       ['device:1/p1', 'Bob · iPhone', 'device:1', 'device:1'],
       ['cy/person', 'cy', 'cy', 'cy'],
     ])
@@ -88,5 +88,41 @@ describe('the grid', () => {
   test('nothing to fit, or nowhere to fit it, is zero rather than a division by zero', () => {
     expect(fitGrid(0, 800, 600, 8)).toEqual({ cols: 0, width: 0, height: 0 })
     expect(fitGrid(3, 0, 0, 8)).toEqual({ cols: 1, width: 0, height: 0 })
+  })
+})
+
+describe("a person's tile", () => {
+  test('keeps one identity, camera on or off: its window does not move', () => {
+    const off = stageTiles('ann', peers, [], [])
+    const on = stageTiles('ann', peers, [], [video(null, 'f1')])
+    expect(on[0].key).toBe(off[0].key)
+  })
+
+  test('a second camera of the same person is a tile of its own', () => {
+    const tiles = stageTiles('ann', peers, [], [video(null, 'f1'), video(null, 'f2')])
+    expect(tiles.slice(0, 2).map((t) => t.key)).toEqual(['ann/person', 'ann/f2'])
+  })
+})
+
+describe('where tiles sit', () => {
+  test('in the grid: rows of the fitted size, each row centred, the block centred', () => {
+    // Three 16:9 tiles in 800×600: two columns of 396, a second row of one.
+    const r = gridRects(3, 800, 600, 8)
+    expect(r.map((x) => Math.round(x.w))).toEqual([396, 396, 396])
+    expect(Math.round(r[0].x)).toBe(0)
+    expect(Math.round(r[1].x)).toBe(404)
+    // The lone tile of the last row is centred.
+    expect(Math.round(r[2].x)).toBe(202)
+    expect(r[2].y).toBeGreaterThan(r[0].y)
+  })
+
+  test('spotlit: one large tile, the rest in a strip beneath it', () => {
+    const { main, strip } = spotRects(2, 800, 600, 8)
+    expect(main.w).toBeGreaterThan(600)
+    expect(strip).toHaveLength(2)
+    for (const s of strip) {
+      expect(s.y).toBeGreaterThanOrEqual(main.y + main.h)
+      expect(s.w).toBeLessThan(main.w / 3)
+    }
   })
 })

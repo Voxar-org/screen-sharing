@@ -5,8 +5,8 @@ import { lensButtons, type LensButton } from './cameraChoices.js'
 import { feedOwner } from './feedViews.js'
 import { distance, midpoint, panFraming, zoomFramingAt } from './pinch.js'
 import { coverLayout, fitLayout, panView, zoomViewAt, type Box } from './videoLayout.js'
-import { FreeLayout, moveTile, placeNew, resizeTile, TILE_ASPECT, type Placement, type Rect } from './freeLayout.js'
-import { fitGrid, stageTiles, type StageTile } from './stageTiles.js'
+import { FreeLayout, moveTile, placeNew, raise, resizeTile, TILE_ASPECT, type Placement, type Rect } from './freeLayout.js'
+import { gridRects, spotRects, stageTiles, type StageTile } from './stageTiles.js'
 
 const GAP = 8
 
@@ -34,6 +34,17 @@ interface Props {
    *  neutralise the wait — the timing itself is covered in
    *  `lib/test/videoHealth.test.ts`, where it needs no browser. */
   settleMs?: number
+}
+
+/** Keep a pointer's events on the element it went down on. A pointer the
+ *  browser has already let go of (iOS can lose a finger without saying)
+ *  cannot be captured, and the gesture goes on without it. */
+function capture(e: React.PointerEvent) {
+  try {
+    e.currentTarget.setPointerCapture(e.pointerId)
+  } catch {
+    // Not active any more: nothing to keep.
+  }
 }
 
 /** The size of an element, kept current. */
@@ -65,16 +76,18 @@ export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, 
   const layout = useMemo(() => new FreeLayout(localStorage, layoutKey), [layoutKey])
   const [placements, setPlacements] = useState<Map<string, Placement> | null>(() => layout.placements())
   useEffect(() => setPlacements(layout.placements()), [layout])
-  const tileEls = useRef(new Map<string, HTMLElement>())
   const rectFor = (p: Placement): Rect => ({ x: p.x * width, y: p.y * height, w: p.w * width, h: p.h * height })
   const placementFor = (r: Rect, z: number): Placement => ({ x: r.x / width, y: r.y / height, w: r.w / width, h: r.h / height, z })
-  // Newcomers to a free layout go into the first place nobody is in.
+  // Newcomers to a free layout go into the first place nobody on stage is
+  // in. Someone who left keeps their place for when they are back.
   const placed = new Map<string, Placement>(placements ?? [])
   if (placements && width > 0) {
+    const present = new Set(tiles.map((tile) => tile.key))
     for (const tile of tiles) {
       if (placed.has(tile.key)) continue
       const size = { w: Math.min(320, width), h: Math.min(320, width) / TILE_ASPECT }
-      const spot = placeNew(size, [...placed.values()].map(rectFor), { w: width, h: height })
+      const occupied = [...placed].filter(([key]) => present.has(key)).map(([, p]) => rectFor(p))
+      const spot = placeNew(size, occupied, { w: width, h: height })
       placed.set(tile.key, placementFor(spot, Math.max(0, ...[...placed.values()].map((p) => p.z)) + 1))
     }
   }
@@ -89,22 +102,16 @@ export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, 
   const hand = useRef<{ key: string; kind: 'move' | 'size'; x: number; y: number; start: Rect; others: Rect[]; base: Map<string, Placement> } | null>(null)
   const grab = (key: string, kind: 'move' | 'size', e: React.PointerEvent) => {
     e.stopPropagation()
-    e.currentTarget.setPointerCapture(e.pointerId)
+    capture(e)
     // Into free layout from wherever the feeds are drawn now.
     let base = placed
     if (!placements) {
-      const stageBox = stageRef.current!.getBoundingClientRect()
-      base = new Map()
-      tiles.forEach((tile, z) => {
-        const box = tileEls.current.get(tile.key)?.getBoundingClientRect()
-        if (box) base.set(tile.key, placementFor({ x: box.left - stageBox.left, y: box.top - stageBox.top, w: box.width, h: box.height }, z))
-      })
+      base = new Map(tiles.map((tile, z) => [tile.key, placementFor(rects.get(tile.key)!, z + 1)]))
       setSpotKey(null)
     }
-    const mine = base.get(key)
-    if (!mine) return
-    const top = Math.max(...[...base.values()].map((p) => p.z)) + 1
-    base = new Map(base).set(key, { ...mine, z: top })
+    if (!base.has(key)) return
+    base = raise(base, key)
+    const mine = base.get(key)!
     hand.current = {
       key,
       kind,
@@ -134,22 +141,34 @@ export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, 
       return now
     })
   }
-  const raise = (key: string) => {
-    if (!placements) return
-    const top = Math.max(...[...placements.values()].map((p) => p.z)) + 1
-    const next = new Map(placements).set(key, { ...placements.get(key)!, z: top })
-    setPlacements(next)
-    layout.save(next)
+  const toFront = (key: string) => {
+    setPlacements((now) => {
+      if (!now) return now
+      const next = raise(now, key)
+      layout.save(next)
+      return next
+    })
   }
 
   const [spotKey, setSpotKey] = useState<string | null>(null)
   const spot = tiles.find((tile) => tile.key === spotKey) ?? null
   const rest = spot ? tiles.filter((tile) => tile !== spot) : tiles
 
-  // Spotlit: the strip below gets a fifth of the height, within reason.
-  const stripH = spot && rest.length > 0 ? Math.min(140, Math.max(72, height * 0.2)) : 0
-  const main = spot ? fitGrid(1, width, height - stripH - (stripH ? GAP : 0), GAP) : null
-  const grid = fitGrid(rest.length, width, spot ? stripH : height, GAP)
+  // Where every tile is drawn, in each layout alike: free, where it was put;
+  // spotlit, large with the rest in a strip beneath; else the grid.
+  const rects = new Map<string, Rect & { z: number }>()
+  if (placements) {
+    for (const tile of tiles) {
+      const p = placed.get(tile.key)
+      if (p) rects.set(tile.key, { ...rectFor(p), z: p.z })
+    }
+  } else if (spot) {
+    const { main, strip } = spotRects(rest.length, width, height, GAP)
+    rects.set(spot.key, { ...main, z: 0 })
+    rest.forEach((tile, i) => rects.set(tile.key, { ...strip[i], z: 0 }))
+  } else {
+    gridRects(tiles.length, width, height, GAP).forEach((r, i) => rects.set(tiles[i].key, { ...r, z: 0 }))
+  }
 
   // One line for the whole room, and a flag per tile. Recomputed only when the
   // stats snapshot changes — once a second.
@@ -191,14 +210,11 @@ export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, 
     return verdict.peers.includes(tile.peerId) ? verdict.message : 'Breaking up'
   }
 
-  const view = (tile: StageTile, size: { width: number; height: number }, spotlit: boolean, at?: { x: number; y: number; z: number }) => (
+  const view = (tile: StageTile, at: Rect & { z: number }, spotlit: boolean) => (
     <TileView
       key={tile.key}
       tile={tile}
-      width={size.width}
-      height={size.height}
       at={at}
-      register={(el) => (el ? tileEls.current.set(tile.key, el) : tileEls.current.delete(tile.key))}
       handles={{
         down: (kind, e) => grab(tile.key, kind, e),
         move: handMove,
@@ -212,7 +228,7 @@ export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, 
       onCameraFraming={onCameraFraming}
       lenses={tile.self ? lensButtons(media.cameras, media.localFeeds.find((feed) => feed.feedId === tile.feedId)?.deviceId ?? null) : []}
       onSwitchCamera={onSwitchCamera}
-      onClick={() => (placements ? raise(tile.key) : setSpotKey(spotlit ? null : tile.key))}
+      onClick={() => (placements ? toFront(tile.key) : setSpotKey(spotlit ? null : tile.key))}
     />
   )
 
@@ -227,22 +243,16 @@ export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, 
           {roomNote}
         </div>
       )}
-      {spot && main && !placements && <div className="stage-main">{view(spot, main, true)}</div>}
-      {/* One container in both layouts, so a feed being dragged out of the
-          grid is the same element when it lands: rebuilt, it would drop the
-          pointer that is dragging it. */}
-      <div
-        className={placements ? 'stage-free' : spot ? 'stage-strip' : 'stage-grid'}
-        style={placements ? undefined : { maxWidth: grid.cols * grid.width + (grid.cols - 1) * GAP, height: spot ? stripH : undefined }}
-      >
-        {placements
-          ? tiles.map((tile) => {
-              const p = placed.get(tile.key)
-              if (!p) return null
-              const r = rectFor(p)
-              return view(tile, { width: r.w, height: r.h }, false, { x: r.x, y: r.y, z: p.z })
-            })
-          : rest.map((tile) => view(tile, grid, false))}
+      {/* One container and one element per feed in every layout, each placed
+          by position: spotlighting, arranging or dragging a feed out of the
+          grid moves it, never rebuilds it — rebuilt, it would restart its
+          picture and drop the pointer dragging it. Its own layer, so the
+          feeds' order never covers the note or Arrange. */}
+      <div className="stage-tiles">
+        {tiles.map((tile) => {
+          const at = rects.get(tile.key)
+          return at ? view(tile, at, !placements && tile === spot) : null
+        })}
       </div>
       {placements && (
         <button
@@ -261,10 +271,7 @@ export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, 
 
 function TileView({
   tile,
-  width,
-  height,
   at,
-  register,
   handles,
   speaking,
   spotlit,
@@ -276,11 +283,8 @@ function TileView({
   onClick,
 }: {
   tile: StageTile
-  width: number
-  height: number
-  /** Placed freely on the stage; absent in the grid. */
-  at: { x: number; y: number; z: number } | undefined
-  register: (el: HTMLElement | null) => void
+  /** Where on the stage, its size, and its order among overlapping feeds. */
+  at: Rect & { z: number }
   /** The name bar moves the feed and the corner sizes it, in any layout. */
   handles: {
     down: (kind: 'move' | 'size', e: React.PointerEvent) => void
@@ -305,6 +309,7 @@ function TileView({
     if (el && tile.video && tile.video.parentElement !== el) el.append(tile.video)
   }, [tile.video])
 
+  const { w: width, h: height } = at
   const root = useRef<HTMLDivElement>(null)
   // The picture's own shape, from the element once it knows it.
   const [aspect, setAspect] = useState(16 / 9)
@@ -328,15 +333,24 @@ function TileView({
   // and slides and zooms on this screen only.
   const fit = camera !== null || spotlit
   // Pinching our own camera frames what it sends, so everyone receives it;
-  // pinching anyone else's changes only our view of it.
+  // pinching anyone else's changes only our view of it. A view means
+  // something else fitted than filling: it starts over when that changes.
   const [view, setView] = useState<Framing>(FULL_FRAME)
+  const [viewFit, setViewFit] = useState(fit)
+  if (viewFit !== fit) {
+    setViewFit(fit)
+    setView(FULL_FRAME)
+  }
   const gesture = useRef({
     points: new Map<number, { x: number; y: number }>(),
     /** A pinch or pan happened: the click that ends it is not a click. */
     moved: false,
     /** Our camera's framing as this gesture has left it, ahead of the call's
-     *  snapshot catching up. */
+     *  snapshot catching up: taken from the camera when a gesture starts. */
     framing: FULL_FRAME,
+    /** When the last trackpad pinch step came: steps close together are one
+     *  gesture. */
+    wheelAt: 0,
   })
   // The region of our camera actually sent follows its own zoom as that
   // catches up, which fires nothing: read a few times a second while framed.
@@ -381,7 +395,7 @@ function TileView({
   const drag = (before: { x: number; y: number }, now: { x: number; y: number }): boolean => {
     if (!tile.video) return false
     if (fit) {
-      const zoomedIn = camera ? camera.framing.scale > 1 : view.scale > 1
+      const zoomedIn = camera ? gesture.current.framing.scale > 1 : view.scale > 1
       if (!zoomedIn) return false
       const a = fraction(before)
       const b = fraction(now)
@@ -406,7 +420,9 @@ function TileView({
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey) return
       e.preventDefault()
-      if (camera) gesture.current.framing = camera.framing
+      const g = gesture.current
+      if (camera && e.timeStamp - g.wheelAt > 250) g.framing = camera.framing
+      g.wheelAt = e.timeStamp
       zoomBy(Math.exp(-e.deltaY / 100), local(e))
     }
     el.addEventListener('wheel', onWheel, { passive: false })
@@ -416,17 +432,16 @@ function TileView({
   const classes = ['stage-tile', speaking ? 'speaking' : '', spotlit ? 'spotlit' : '', tile.self ? 'self' : '']
   return (
     <div
-      ref={(el) => {
-        root.current = el
-        register(el)
-      }}
+      ref={root}
       className={classes.filter(Boolean).join(' ')}
       style={
         {
           width,
           height,
           '--person': tile.color,
-          ...(at ? { position: 'absolute', left: at.x, top: at.y, zIndex: at.z } : {}),
+          left: at.x,
+          top: at.y,
+          zIndex: at.z,
         } as React.CSSProperties
       }
       onClick={() => {
@@ -449,7 +464,7 @@ function TileView({
         g.points.set(e.pointerId, local(e))
         if (g.points.size === 1) g.moved = false
         if (camera && g.points.size === 1) g.framing = camera.framing
-        e.currentTarget.setPointerCapture(e.pointerId)
+        capture(e)
       }}
       onPointerMove={(e) => {
         const g = gesture.current

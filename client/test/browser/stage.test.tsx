@@ -94,6 +94,18 @@ describe('the screen goes to the video', () => {
     ana().click()
     await expect.poll(() => Math.round(widthOf(ana()))).toBe(396)
   })
+
+  test('spotlighting moves a feed, never rebuilds it: the same tile, the same picture', async () => {
+    const media = makeMedia(1)
+    media.remoteFeeds = [{ peerId: 'ana', mid: '0', feedId: 'ana-cam', label: 'Camera', stream: remoteStream() }]
+    const screen = await mount(media)
+    await expect.poll(() => tiles(screen).length).toBe(3)
+    const before = tiles(screen).map((tile) => [tile, tile.querySelector('video')])
+    const ana = before.find(([tile]) => tile!.textContent?.includes('Ana'))![0] as HTMLElement
+    ana.click()
+    await expect.poll(() => widthOf(ana)).toBeGreaterThan(600)
+    expect(tiles(screen).map((tile) => [tile, tile.querySelector('video')])).toEqual(before)
+  })
 })
 
 const healthy: VideoHealth = {
@@ -338,6 +350,31 @@ describe('placing feeds freely', () => {
     await expect.element(again.getByRole('button', { name: 'Arrange' })).not.toBeInTheDocument()
   })
 
+  test("feeds brought to the front stay under the room's note and Arrange", async () => {
+    const key = `room-${Math.random()}`
+    const first = await laidOut(key)
+    // Ana to the very top, under the note and Arrange.
+    await mouseDrag(first.tile('Ana').querySelector('.tile-name')!, 0, -400)
+    await expect.poll(() => rectOf(first.tile('Ana')).y).toBeLessThan(30)
+    await cleanup()
+    // A room-wide fault, and every feed raised a few times over it.
+    const media = withHealth(new Map([['ana', { ...healthy, limitation: 'bandwidth' }], ['bo', healthy]]))
+    const screen = await mount(media, [], { width: 380, height: 700 }, 0, key)
+    const note = screen.getByRole('status').element()
+    for (let i = 0; i < 3; i++) {
+      for (const tile of tiles(screen)) {
+        tile.click()
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      }
+    }
+    // Brought to the front, each in turn: Bo last.
+    expect(tiles(screen).map((t) => Number(t.style.zIndex))).toEqual([1, 2, 3])
+    for (const el of [note, screen.getByRole('button', { name: 'Arrange' }).element()]) {
+      const r = el.getBoundingClientRect()
+      expect(el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))).toBe(true)
+    }
+  })
+
   test('fingers on the picture still zoom it: they never move the feed', async () => {
     const { tile } = await laidOut()
     await mouseDrag(tile('Ana').querySelector('.tile-name')!, 0, -40)
@@ -386,8 +423,8 @@ describe('how a picture sits in its tile', () => {
     localStorage.setItem(
       `screen-sharing:layout:${key}`,
       JSON.stringify({
-        'ana/ana-cam': { x: 0, y: 0, w: 1, h: 0.5, z: 1 },
-        'p1/cam0': { x: 0, y: 0.5, w: 1, h: 0.5, z: 2 },
+        'ana/person': { x: 0, y: 0, w: 1, h: 0.5, z: 1 },
+        'p1/person': { x: 0, y: 0.5, w: 1, h: 0.5, z: 2 },
         // Bo, a corner out of the way: a newcomer on a full stage lands on top.
         'bo/person': { x: 0.75, y: 0.9, w: 0.25, h: 0.1, z: 3 },
       }),
