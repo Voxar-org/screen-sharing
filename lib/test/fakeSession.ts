@@ -60,6 +60,9 @@ export class FakePc {
   getSenders() {
     return this.senders
   }
+  removeTrack(sender: FakeSender) {
+    this.senders = this.senders.filter((s) => s !== sender)
+  }
   getTransceivers() {
     return []
   }
@@ -73,45 +76,68 @@ export class FakePc {
   close() {}
 }
 
-function fakeCamTrack() {
-  return {
-    kind: 'video',
-    label: 'Fake cam',
-    enabled: true,
-    contentHint: '',
-    getSettings: () => ({ deviceId: 'cam-1', width: 1280 }),
-    stop: () => {},
+/** A camera track that can be muted the way a browser mutes one. */
+export class FakeCamTrack extends EventTarget {
+  kind = 'video'
+  enabled = true
+  contentHint = ''
+  muted = false
+  readyState = 'live'
+  stopped = false
+  constructor(readonly deviceId: string) {
+    super()
+  }
+  get label() {
+    return `Fake ${this.deviceId}`
+  }
+  getSettings() {
+    return { deviceId: this.deviceId, width: 1280 }
+  }
+  stop() {
+    this.stopped = true
+    this.readyState = 'ended'
+  }
+  /** The browser ending the camera on its own: unplugged, or taken away. */
+  end() {
+    this.readyState = 'ended'
+    this.dispatchEvent(new Event('ended'))
+  }
+  /** A browser muting the camera (another took it, or the phone locked). */
+  mute() {
+    this.muted = true
+    this.dispatchEvent(new Event('mute'))
   }
 }
 
-function fakeStack() {
-  const track = fakeCamTrack()
-  const stream = {
-    getTracks: () => [track],
-    getVideoTracks: () => [track],
-    getAudioTracks: () => [],
-  }
+/** One fake camera per device id asked for (`cam-1` when any will do); the
+ *  microphone is refused, which keeps a real AudioContext out entirely. */
+function fakeStack(device: { userAgent: string; maxTouchPoints: number }) {
+  const cameras = new Map<string, FakeCamTrack>()
   vi.stubGlobal('RTCPeerConnection', FakePc)
   vi.stubGlobal('navigator', {
+    ...device,
     mediaDevices: {
-      // Only a camera exists here: the mic is refused, which keeps the audio
-      // graph (and a real AudioContext) out of this test entirely.
-      getUserMedia: async (c: { video?: unknown }) => {
+      getUserMedia: async (c: { video?: { deviceId?: { exact?: string } } }) => {
         if (!c.video) throw new Error('no mic')
-        return stream
+        const track = new FakeCamTrack(c.video.deviceId?.exact ?? 'cam-1')
+        cameras.set(track.deviceId, track)
+        return { getTracks: () => [track], getVideoTracks: () => [track], getAudioTracks: () => [] }
       },
       enumerateDevices: async () => [],
       addEventListener: () => {},
       removeEventListener: () => {},
     },
   })
-  return { track, stream }
+  return { cameras }
 }
 
-export function startedSession() {
+/** A desktop browser unless told otherwise. */
+const DESKTOP = { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/140', maxTouchPoints: 0 }
+
+export function startedSession(device = DESKTOP) {
   FakePc.made = []
   FakePc.startState = 'connected'
-  fakeStack()
+  const { cameras } = fakeStack(device)
   let onRtc: ((from: string, data: unknown) => void) | null = null
   const sent: ClientMessage[] = []
   const store = new Map<string, string>()
@@ -137,6 +163,6 @@ export function startedSession() {
   // `start` only greets the room once a microphone is acquired, and this
   // session has none; `rejoin` is the other door to the same mesh.
   session.rejoin({ iceServers: [{ urls: ['stun:one'] }], inRoom: ['me', 'bob'] })
-  return { session, sent, deliver: (data: unknown) => onRtc?.('bob', data) }
+  return { session, sent, cameras, deliver: (data: unknown) => onRtc?.('bob', data) }
 }
 

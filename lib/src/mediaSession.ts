@@ -88,6 +88,10 @@ export interface MediaSnapshot {
    * sentences and the user needs the second one.
    */
   deviceError: { kind: 'mic' | 'camera'; recovered: boolean } | null
+  /** This device captures from one camera at a time: turning a camera on
+   *  switches to it rather than adding it. Known up front on iOS and iPadOS
+   *  (`capturesOneCameraAtATime`); learned anywhere else (`watchTakeover`). */
+  oneCameraAtATime: boolean
 }
 
 /** Media before any session exists: nothing captured, nothing connected. Never
@@ -113,6 +117,7 @@ export const IDLE_MEDIA: MediaSnapshot = Object.freeze({
   loopTesting: false,
   mediaError: null,
   deviceError: null,
+  oneCameraAtATime: false,
 })
 
 export interface MediaSessionDeps {
@@ -135,6 +140,20 @@ const TONE_MS = 150
 const TONE_THRESHOLD = 160 // getByteFrequencyData is 0-255
 const DETECT_INTERVAL_MS = 10
 const ANALYSER_FFT = 512
+/**
+ * Whether this device captures from one camera at a time. iOS and iPadOS do,
+ * and every browser there is WebKit, so the platform answers it; iPadOS says
+ * it is a Mac and only its touch screen gives it away. Anywhere else the
+ * session learns it when a camera is taken over (`watchTakeover`).
+ */
+function capturesOneCameraAtATime(): boolean {
+  const nav = typeof navigator === 'undefined' ? null : navigator
+  if (!nav) return false
+  return /iPhone|iPad|iPod/.test(nav.userAgent) || (/Macintosh/.test(nav.userAgent) && nav.maxTouchPoints > 1)
+}
+
+/** How soon after another camera starts a mute counts as being taken over. */
+const TAKEOVER_WINDOW_MS = 3000
 
 /** Ask the receiver to keep its jitter buffer as small as it dares. */
 function minimizeReceiverBuffer(receiver: RTCRtpReceiver): void {
@@ -172,6 +191,8 @@ export class MediaSession {
   private localStream: MediaStream | null = null
   private mesh: PeerMesh<RTCPeerConnection>
   private cameras = new Map<string, Camera>()
+  /** When the latest camera started, to tell a takeover from a locked phone. */
+  private lastCameraStart = 0
   private feedRegistry = new FeedRegistry<MediaStream>()
   private analysers = new Map<string, AnalyserNode>()
   /** The source feeding each analyser, disconnected when it is replaced or its
@@ -239,6 +260,7 @@ export class MediaSession {
     })
     this.snapshot = {
       ...IDLE_MEDIA,
+      oneCameraAtATime: capturesOneCameraAtATime(),
       muted: settings.muted,
       micId: settings.micId,
       outputId: settings.outputId,
@@ -426,6 +448,11 @@ export class MediaSession {
 
   enableCamera = async (deviceId: string): Promise<void> => {
     if (this.cameras.has(deviceId)) return
+    // One at a time: let the others go first, so the device is free for this
+    // one rather than muting them into black tiles.
+    if (this.snapshot.oneCameraAtATime) {
+      for (const other of [...this.cameras.keys()]) this.disableCamera(other)
+    }
     let stream: MediaStream
     try {
       stream = await navigator.mediaDevices.getUserMedia({
@@ -468,6 +495,8 @@ export class MediaSession {
       track,
     }
     this.cameras.set(realId, camera)
+    this.lastCameraStart = Date.now()
+    this.watchTakeover(camera)
     for (const [peerId, pc] of this.mesh.entries()) {
       if (!this.deps.isDevice(peerId)) this.addCameraToPeer(peerId, pc, camera)
     }
@@ -481,6 +510,29 @@ export class MediaSession {
     this.publishLocalFeeds()
     // Camera permission may have just unlocked real ids/labels in the list.
     void this.refreshDevices()
+  }
+
+  /**
+   * A camera muted just as another one started was taken over: the device
+   * captures from one camera at a time (iOS Safari mutes the first when a
+   * second opens), and a muted camera shows black for as long as it stays
+   * on. Turn it off and remember, so the next pick switches cameras.
+   *
+   * Only right after a start: a locked phone or a backgrounded tab mutes every
+   * camera too, and those come back by themselves.
+   */
+  private watchTakeover(camera: Camera) {
+    // A camera the browser ended (unplugged, or taken by another capture) is
+    // gone: drop it, rather than leave its tile black for the rest of the call.
+    camera.track.addEventListener('ended', () => {
+      if (!this.stopped && this.cameras.get(camera.deviceId) === camera) this.disableCamera(camera.deviceId)
+    })
+    camera.track.addEventListener('mute', () => {
+      if (this.stopped || this.cameras.get(camera.deviceId) !== camera) return
+      if (Date.now() - this.lastCameraStart > TAKEOVER_WINDOW_MS) return
+      this.disableCamera(camera.deviceId)
+      this.update({ oneCameraAtATime: true })
+    })
   }
 
   disableCamera = (deviceId: string): void => {
