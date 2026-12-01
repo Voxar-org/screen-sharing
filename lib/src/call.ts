@@ -36,6 +36,7 @@ export type MediaSessionLike = Pick<
   | 'setOutput'
   | 'enableCamera'
   | 'disableCamera'
+  | 'setCameraZoom'
   | 'reportViewSize'
   | 'measureLag'
   | 'testLoopback'
@@ -174,6 +175,9 @@ export class Call {
   setOutput = (deviceId: string): void => this.session?.setOutput(deviceId)
   enableCamera = (deviceId: string): void => void this.session?.enableCamera(deviceId)
   disableCamera = (deviceId: string): void => this.session?.disableCamera(deviceId)
+  /** Zoom one of our cameras: the camera's own zoom, so everyone sees it.
+   *  `media.localFeeds[].zoom` says how far it goes; null if it cannot. */
+  setCameraZoom = (deviceId: string, zoom: number): void => void this.session?.setCameraZoom(deviceId, zoom)
   /** Tell a sender how wide its feed renders here, in device pixels, so it can
    *  scale its encoding to what is actually shown. */
   reportViewSize = (peerId: string, feedId: string, width: number): void =>

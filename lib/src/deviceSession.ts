@@ -1,4 +1,5 @@
 import type { IceServerConfig } from '@screen-sharing/protocol'
+import { applyZoom, readZoomRange } from './cameraZoom.js'
 import { DeviceLink, type LinkState } from './deviceLink.js'
 import { browserSocket, type SocketLike } from './socket.js'
 import type { KeyValueStorage } from './storage.js'
@@ -36,13 +37,6 @@ export interface DeviceSnapshot {
     viewers key their layout by owner+feed. The durable pairing id is exactly
     that — stable across the device's reconnects, distinct between devices. */
 const camFeedId = (deviceId: string | null) => `device-cam:${deviceId ?? 'pending'}`
-
-/** Camera zoom is a standard capability/constraint Chromium and iOS 17
-    Safari expose, but TS's lib.dom doesn't model it yet. */
-interface ZoomCapabilities {
-  zoom?: { min: number; max: number; step?: number }
-}
-type ZoomConstraintSet = MediaTrackConstraintSet & { zoom?: number }
 
 function deviceLabel(): string {
   const ua = navigator.userAgent
@@ -290,7 +284,7 @@ export class DeviceSession {
     this.camTrack = track
     const settings = { ...this.snapshot.settings, cameraId: this.trackCameraId(track) }
     const caps: DeviceCaps = {
-      zoom: this.readZoomRange(track),
+      zoom: readZoomRange(track),
       camLabel: track.label,
       cameras: await this.listCameras(),
     }
@@ -327,15 +321,6 @@ export class DeviceSession {
     if (this.stopped) return
     this.update({ caps: { ...this.snapshot.caps, cameras } })
     this.sendStatus()
-  }
-
-  private readZoomRange(track: MediaStreamTrack): ZoomRange | null {
-    // getCapabilities is still missing in some browsers (older Firefox).
-    if (typeof track.getCapabilities !== 'function') return null
-    const zoom = (track.getCapabilities() as MediaTrackCapabilities & ZoomCapabilities).zoom
-    if (!zoom || typeof zoom.min !== 'number' || typeof zoom.max !== 'number') return null
-    if (zoom.max <= zoom.min) return null
-    return { min: zoom.min, max: zoom.max, step: zoom.step ?? 0.1 }
   }
 
   private async captureMic(): Promise<void> {
@@ -471,12 +456,7 @@ export class DeviceSession {
   }
 
   private async applyZoom(zoom: number) {
-    // `zoom` is a real constraint on capable devices; lib.dom just lacks it.
-    const constraints: MediaTrackConstraints = { advanced: [{ zoom } as ZoomConstraintSet] }
-    await this.camTrack?.applyConstraints(constraints).catch(() => {
-      // The camera refused (e.g. capability changed after a switch); the
-      // status we report still reflects the track's actual state.
-    })
+    if (this.camTrack) await applyZoom(this.camTrack, zoom)
   }
 
   private async applyResolution() {
@@ -513,7 +493,7 @@ export class DeviceSession {
     this.camStream = stream
     this.camTrack = track
     const caps: DeviceCaps = {
-      zoom: this.readZoomRange(track),
+      zoom: readZoomRange(track),
       camLabel: track.label,
       cameras: this.snapshot.caps.cameras,
     }

@@ -11,6 +11,8 @@ import {
   type PingInitiator,
   type PingResponder,
 } from './latency.js'
+import { applyZoom, clampZoom, readZoom, readZoomRange } from './cameraZoom.js'
+import type { ZoomRange } from './deviceControl.js'
 import { deriveVideoHealth, type VideoHealth } from './videoHealth.js'
 import type { MediaSettings } from './mediaSettings.js'
 import { planAfterFailedMicSwitch } from './micSwitch.js'
@@ -37,6 +39,8 @@ export interface LocalFeed {
   deviceId: string
   label: string
   stream: MediaStream
+  /** How far this camera zooms and where it is now; null if it cannot. */
+  zoom: (ZoomRange & { value: number }) | null
 }
 
 export interface MediaSnapshot {
@@ -176,6 +180,8 @@ interface Camera {
   label: string
   stream: MediaStream
   track: MediaStreamTrack
+  zoomRange: ZoomRange | null
+  zoom: number
 }
 
 /**
@@ -487,12 +493,15 @@ export class MediaSession {
     const savedEntry = this.settings.savedCameras.find(
       (c) => c.id === realId || c.id === deviceId,
     )
+    const zoomRange = readZoomRange(track)
     const camera: Camera = {
       deviceId: realId,
       feedKey: savedEntry?.key ?? crypto.randomUUID(),
       label: track.label || `Camera ${this.cameras.size + 1}`,
       stream,
       track,
+      zoomRange,
+      zoom: zoomRange ? readZoom(track, zoomRange) : 1,
     }
     this.cameras.set(realId, camera)
     this.lastCameraStart = Date.now()
@@ -839,8 +848,19 @@ export class MediaSession {
         deviceId: c.deviceId,
         label: c.label,
         stream: c.stream,
+        zoom: c.zoomRange ? { ...c.zoomRange, value: c.zoom } : null,
       })),
     })
+  }
+
+  /** Zoom one of our cameras: the camera's own zoom, so what everyone receives
+   *  changes. Nothing happens for a camera that cannot zoom. */
+  setCameraZoom = async (deviceId: string, zoom: number): Promise<void> => {
+    const camera = this.cameras.get(deviceId)
+    if (!camera?.zoomRange) return
+    camera.zoom = clampZoom(camera.zoomRange, zoom)
+    this.publishLocalFeeds()
+    await applyZoom(camera.track, camera.zoom)
   }
 
   private handleRtc(from: string, rawData: unknown) {

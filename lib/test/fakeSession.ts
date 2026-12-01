@@ -90,8 +90,22 @@ export class FakeCamTrack extends EventTarget {
   get label() {
     return `Fake ${this.deviceId}`
   }
+  /** A camera named `zoom-…` can zoom 1×–4×; any other cannot. */
+  zoom = 1
+  applied: MediaTrackConstraints[] = []
   getSettings() {
-    return { deviceId: this.deviceId, width: 1280 }
+    return { deviceId: this.deviceId, width: 1280, ...(this.canZoom ? { zoom: this.zoom } : {}) }
+  }
+  getCapabilities() {
+    return this.canZoom ? { zoom: { min: 1, max: 4, step: 0.1 } } : {}
+  }
+  async applyConstraints(constraints: MediaTrackConstraints) {
+    this.applied.push(constraints)
+    const zoom = (constraints.advanced?.[0] as { zoom?: number } | undefined)?.zoom
+    if (zoom !== undefined) this.zoom = zoom
+  }
+  private get canZoom() {
+    return this.deviceId.startsWith('zoom-')
   }
   stop() {
     this.stopped = true
