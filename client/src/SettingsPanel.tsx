@@ -36,6 +36,32 @@ function DevicePicker({
   )
 }
 
+/** One camera at a time on this device (iOS, every browser there): a
+ *  choice, not a set. Picking one switches to it. */
+function OneCameraPicker({ call, media }: { call: Call; media: MediaSnapshot }) {
+  const on = media.localFeeds[0]?.deviceId ?? ''
+  return (
+    <label className="device-picker">
+      Camera
+      <select
+        aria-label="Camera"
+        value={on}
+        onChange={(e) => {
+          if (e.target.value) call.enableCamera(e.target.value)
+          else if (on) call.disableCamera(on)
+        }}
+      >
+        <option value="">Off</option>
+        {media.cameras.map((cam, i) => (
+          <option key={cam.deviceId || i} value={cam.deviceId}>
+            {cam.label || `Camera ${i + 1}`}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+
 function LagPanel({ peer, media, measureLag }: { peer: Peer; media: MediaSnapshot; measureLag: (id: string) => void }) {
   const stats = media.latency.get(peer.id)
   const measured = media.lagResults.get(peer.id)
@@ -148,25 +174,29 @@ export function SettingsPanel({ call, snapshot, onClose }: { call: Call; snapsho
                   : 'Cameras appear once the browser grants access.'}
               </p>
             ) : (
-              <ul className="camera-list">
-                {media.cameras.map((cam, i) => {
-                  const active = media.localFeeds.some((f) => f.deviceId === cam.deviceId)
-                  return (
-                    <li key={cam.deviceId || i}>
-                      <label className="camera-toggle">
-                        <input
-                          type="checkbox"
-                          checked={active}
-                          onChange={(e) =>
-                            e.target.checked ? call.enableCamera(cam.deviceId) : call.disableCamera(cam.deviceId)
-                          }
-                        />
-                        {cam.label || `Camera ${i + 1}`}
-                      </label>
-                    </li>
-                  )
-                })}
-              </ul>
+              media.oneCameraAtATime ? (
+                <OneCameraPicker call={call} media={media} />
+              ) : (
+                <ul className="camera-list">
+                  {media.cameras.map((cam, i) => {
+                    const active = media.localFeeds.some((f) => f.deviceId === cam.deviceId)
+                    return (
+                      <li key={cam.deviceId || i}>
+                        <label className="camera-toggle">
+                          <input
+                            type="checkbox"
+                            checked={active}
+                            onChange={(e) =>
+                              e.target.checked ? call.enableCamera(cam.deviceId) : call.disableCamera(cam.deviceId)
+                            }
+                          />
+                          {cam.label || `Camera ${i + 1}`}
+                        </label>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )
             )}
           </section>
 
