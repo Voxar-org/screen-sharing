@@ -157,6 +157,21 @@ export class VideoElements {
     video.playsInline = true
     video.muted = true
     video.srcObject = stream
+    // Paused, an element stays paused: autoplay starts it once. A browser
+    // pauses one that leaves the page, even for the moment a feed moves to
+    // another tile, and iOS pauses them in the background: the picture froze
+    // for good. A call's video is never meant to be paused, so it is resumed
+    // whenever it is on a visible page — at once, and checked every second
+    // for a pause that came while it was off the page.
+    const resume = () => {
+      if (!video.paused || !video.isConnected || document.visibilityState !== 'visible') return
+      void video.play().catch(() => {
+        // Refused or interrupted: the next check tries again.
+      })
+    }
+    video.addEventListener('pause', resume)
+    document.addEventListener('visibilitychange', resume)
+    const resuming = setInterval(resume, 1000)
     let observer: ResizeObserver | null = null
     let timer: ReturnType<typeof setTimeout> | null = null
     let every: ReturnType<typeof setInterval> | null = null
@@ -183,6 +198,9 @@ export class VideoElements {
     this.entries.set(key, {
       video,
       stop: () => {
+        video.removeEventListener('pause', resume)
+        document.removeEventListener('visibilitychange', resume)
+        clearInterval(resuming)
         observer?.disconnect()
         if (timer) clearTimeout(timer)
         if (every) clearInterval(every)
