@@ -510,7 +510,10 @@ export class MediaSession {
     this.update({ outputId: deviceId })
   }
 
-  enableCamera = async (deviceId: string): Promise<void> => {
+  /** Turn a camera on, or with `switching`, switch the one on to it: a choice
+   *  of camera (Front or Back, a lens) is a switch even before the device has
+   *  shown it runs one camera at a time. */
+  enableCamera = async (deviceId: string, switching = false): Promise<void> => {
     if (this.cameras.has(deviceId)) return
     // One at a time: switching, not adding. The new camera takes the place of
     // the one on, inside the same feed: the same identity (the feed's place,
@@ -518,7 +521,7 @@ export class MediaSession {
     // own tile, and the same outgoing video, its track swapped in place — no
     // renegotiation, so nobody's window is rebuilt. The old camera stops
     // first, so the device is free for the new one rather than muting it.
-    const replacing = this.snapshot.oneCameraAtATime ? [...this.cameras.values()][0] : undefined
+    const replacing = this.snapshot.oneCameraAtATime || switching ? [...this.cameras.values()][0] : undefined
     // Tap after tap: only the last camera asked for is switched to.
     const request = ++this.cameraRequest
     if (replacing) {

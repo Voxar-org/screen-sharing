@@ -20,6 +20,7 @@ function mount(media: Partial<MediaSnapshot>) {
   const calls: string[] = []
   const call = {
     enableCamera: (id: string) => void calls.push(`on:${id}`),
+    switchCamera: (id: string) => void calls.push(`switch:${id}`),
     disableCamera: (id: string) => void calls.push(`off:${id}`),
     setMic: () => {},
     setOutput: () => {},
@@ -37,12 +38,12 @@ function mount(media: Partial<MediaSnapshot>) {
 }
 
 describe('picking a camera', () => {
-  test('one camera at a time: a dropdown, and picking one turns it on', async () => {
+  test('one camera at a time: a dropdown, and picking one switches to it', async () => {
     const { calls, screen } = mount({ oneCameraAtATime: true })
     const picker = (await screen).getByRole('combobox', { name: 'Camera' })
     await expect.element(picker).toHaveValue('')
     await userEvent.selectOptions(picker, 'Desk Camera')
-    expect(calls).toEqual(['on:back'])
+    expect(calls).toEqual(['switch:back'])
   })
 
   test('picking Off turns the camera that is on off', async () => {
@@ -65,7 +66,7 @@ describe('picking a camera', () => {
     const picker = (await screen).getByRole('combobox', { name: 'Camera' })
     expect([...(picker.element() as HTMLSelectElement).options].map((o) => o.text)).toEqual(['Off', 'Front', 'Back'])
     await userEvent.selectOptions(picker, 'Back')
-    expect(calls).toEqual(['on:Back Camera'])
+    expect(calls).toEqual(['switch:Back Camera'])
   })
 
   test('the back camera on shows as Back, whichever back lens it is', async () => {

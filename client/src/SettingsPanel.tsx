@@ -50,7 +50,7 @@ function OneCameraPicker({ call, media }: { call: Call; media: MediaSnapshot }) 
         aria-label="Camera"
         value={selected}
         onChange={(e) => {
-          if (e.target.value) call.enableCamera(e.target.value)
+          if (e.target.value) call.switchCamera(e.target.value)
           else if (on) call.disableCamera(on.deviceId)
         }}
       >

@@ -150,7 +150,7 @@ export function CallPage({
           media={media}
           videos={snapshot.videos}
           onCameraFraming={(deviceId, framing) => call?.setCameraFraming(deviceId, framing)}
-          onSwitchCamera={(deviceId) => call?.enableCamera(deviceId)}
+          onSwitchCamera={(deviceId) => call?.switchCamera(deviceId)}
           layoutKey={roomName}
         />
       </main>

@@ -175,6 +175,8 @@ export class Call {
   setMic = (deviceId: string): void => void this.session?.setMic(deviceId)
   setOutput = (deviceId: string): void => this.session?.setOutput(deviceId)
   enableCamera = (deviceId: string): void => void this.session?.enableCamera(deviceId)
+  /** Switch the camera on to another, in the same feed: Front or Back, a lens. */
+  switchCamera = (deviceId: string): void => void this.session?.enableCamera(deviceId, true)
   disableCamera = (deviceId: string): void => this.session?.disableCamera(deviceId)
   /** Frame one of our cameras: send only a region of it, zoomed in (see
    *  `Framing`). `media.localFeeds[].framing` is where it is now. */
