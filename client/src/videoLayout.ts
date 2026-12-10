@@ -41,8 +41,9 @@ export function coverLayout(tile: Size, aspect: number, view: Framing): Box {
   return { left: tile.w / 2 - v.cx * width, top: tile.h / 2 - v.cy * height, width, height }
 }
 
-/** Drag the picture by (du, dv), fractions of the tile: it follows the finger,
- *  at 1× too wherever the tile cuts some of it off. */
+/** Drag the picture by (du, dv), fractions of the tile: it follows the finger
+ *  wherever the picture is larger than the tile, zoomed in or not yet in a
+ *  tile of its new shape. */
 export function panView(view: Framing, du: number, dv: number, tile: Size, aspect: number): Framing {
   const base = coverBase(tile, aspect)
   const v = clampView(view, tile, aspect)

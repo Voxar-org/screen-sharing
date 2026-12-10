@@ -371,9 +371,9 @@ function TileView({
   const { w: width, h: height } = at
   const root = useRef<HTMLDivElement>(null)
 
-  // Our own tile shows what is sent, all of it: fitted inside the tile at the
-  // picture's own shape. So does a spotlit one. Everyone else's fills its tile,
-  // and slides and zooms on this screen only.
+  // Every tile has its picture's shape. Our own shows what is sent, all of it,
+  // and so does a spotlit one; everyone else's zooms and slides on this screen
+  // only.
   const fit = camera !== null || spotlit
   // Pinching our own camera frames what it sends, so everyone receives it;
   // pinching anyone else's changes only our view of it. A view means
