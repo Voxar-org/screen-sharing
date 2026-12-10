@@ -145,31 +145,44 @@ export interface TileRect {
   h: number
 }
 
-/** The shape most of these pictures have, for the grid's rows. */
-function typical(aspects: readonly number[]): number {
-  if (aspects.length === 0) return TILE_ASPECT
-  const sorted = [...aspects].sort((a, b) => a - b)
-  return sorted[Math.floor(sorted.length / 2)]
+/** The tallest rows of these widest heights (`fits`) may be, all the same,
+ *  to fill `room` between them: rows that fit lower stay lower. */
+function rowCap(fits: readonly number[], room: number): number {
+  const sorted = [...fits].sort((a, b) => a - b)
+  let used = 0
+  for (let i = 0; i < sorted.length; i++) {
+    const cap = (room - used) / (sorted.length - i)
+    if (sorted[i] >= cap) return cap
+    used += sorted[i]
+  }
+  return Infinity
 }
 
 /** The grid's tiles, each at its own picture's shape (`aspects`, width over
- *  height): as many rows as tiles of the most common shape would fill best,
- *  each row as tall as that allows, or less where its pictures are wider
- *  than it; each row centred, the block centred on the stage. */
+ *  height): in the column count whose rows show the most picture, each row as
+ *  tall as its width and the stage allow; each row centred, the block centred
+ *  on the stage. */
 export function gridRects(aspects: readonly number[], width: number, height: number, gap: number): TileRect[] {
-  const fit = fitGrid(aspects.length, width, height, gap, typical(aspects))
-  if (fit.cols === 0) return []
-  const rows: (readonly number[])[] = []
-  for (let i = 0; i < aspects.length; i += fit.cols) rows.push(aspects.slice(i, i + fit.cols))
-  const sized = rows.map((row) => {
-    const natural = row.reduce((sum, aspect) => sum + fit.height * aspect, 0)
-    const room = width - gap * (row.length - 1)
-    return { row, h: natural > room ? (fit.height * room) / natural : fit.height }
-  })
-  const blockH = sized.reduce((sum, r) => sum + r.h, 0) + gap * (rows.length - 1)
+  let best: { rows: (readonly number[])[]; heights: number[]; area: number } | null = null
+  for (let cols = 1; cols <= aspects.length; cols++) {
+    const rows: (readonly number[])[] = []
+    for (let i = 0; i < aspects.length; i += cols) rows.push(aspects.slice(i, i + cols))
+    const fits = rows.map((row) => (width - gap * (row.length - 1)) / row.reduce((sum, a) => sum + a, 0))
+    // A short last row is no taller than the full ones: the odd one out
+    // shouldn't be the biggest.
+    if (rows.length > 1 && rows[rows.length - 1].length < cols) fits[fits.length - 1] = Math.min(fits[fits.length - 1], Math.max(...fits.slice(0, -1)))
+    const cap = rowCap(fits, height - gap * (rows.length - 1))
+    const heights = fits.map((fit) => Math.min(fit, cap))
+    if (heights.some((h) => h <= 0)) continue
+    const area = rows.reduce((sum, row, r) => sum + heights[r] ** 2 * row.reduce((s, a) => s + a, 0), 0)
+    if (!best || area > best.area) best = { rows, heights, area }
+  }
+  if (!best) return []
+  const blockH = best.heights.reduce((sum, h) => sum + h, 0) + gap * (best.rows.length - 1)
   let y = (height - blockH) / 2
   const rects: TileRect[] = []
-  for (const { row, h } of sized) {
+  best.rows.forEach((row, r) => {
+    const h = best.heights[r]
     const rowW = row.reduce((sum, aspect) => sum + h * aspect, 0) + gap * (row.length - 1)
     let x = (width - rowW) / 2
     for (const aspect of row) {
@@ -177,7 +190,7 @@ export function gridRects(aspects: readonly number[], width: number, height: num
       x += h * aspect + gap
     }
     y += h + gap
-  }
+  })
   return rects
 }
 

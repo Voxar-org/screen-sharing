@@ -116,6 +116,13 @@ describe('where tiles sit', () => {
     expect(r[2].y).toBeGreaterThan(r[0].y)
   })
 
+  test('phones held upright and laptops together still fill the stage', () => {
+    const rects = gridRects([9 / 16, 9 / 16, 9 / 16, TILE_ASPECT, TILE_ASPECT], 1600, 900, 8)
+    const shown = rects.reduce((sum, r) => sum + r.w * r.h, 0)
+    expect(shown / (1600 * 900)).toBeGreaterThan(0.5)
+    for (const r of rects) expect(r.x >= 0 && r.y >= 0 && r.x + r.w <= 1600.01 && r.y + r.h <= 900.01).toBe(true)
+  })
+
   test("each tile at its own picture's shape, side by side in its row", () => {
     // A phone held upright and a laptop: one row, each picture whole, no gap
     // but the grid's own.
