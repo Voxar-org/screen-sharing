@@ -125,12 +125,12 @@ function maxWidth(x: number, y: number, aspect: number, stage: Size): number {
 
 /**
  * A feed sized from its bottom-right corner by (dw, dh), keeping its
- * picture's shape (`aspect`, width over height): as large as the farther of
- * the two edges was dragged, snapped by whichever edge is nearer a neighbour's,
- * at least readable, and never past the stage.
+ * picture's shape (`aspect`, width over height): it follows whichever way the
+ * hand moved more, in or out, snapped by whichever edge is nearer a
+ * neighbour's, at least readable, and never past the stage.
  */
 export function resizeTile(start: Rect, dw: number, dh: number, others: Rect[], stage: Size, aspect: number): Rect {
-  const wanted = Math.max(start.w + dw, (start.h + dh) * aspect)
+  const wanted = Math.abs(dw) >= Math.abs(dh * aspect) ? start.w + dw : (start.h + dh) * aspect
   const drawn = { ...start, w: wanted, h: wanted / aspect }
   const { right, bottom } = snapCorner(drawn, [...others, ...stageEdges(stage)])
   const snaps = [

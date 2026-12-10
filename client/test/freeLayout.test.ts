@@ -77,6 +77,12 @@ describe('moving a feed', () => {
 })
 
 describe('sizing a feed', () => {
+  test('smaller by one edge alone, the other following', () => {
+    const wide = { x: 100, y: 100, w: 480, h: 270 }
+    expect(resizeTile(wide, -160, 0, [], stage, TILE_ASPECT)).toEqual({ x: 100, y: 100, w: 320, h: 180 })
+    expect(resizeTile(wide, 5, -90, [], stage, TILE_ASPECT)).toEqual({ x: 100, y: 100, w: 320, h: 180 })
+  })
+
   test("from its corner, keeping its picture's shape, as far as the farther edge was dragged", () => {
     expect(resizeTile(tile(100, 100), 160, 0, [], stage, TILE_ASPECT)).toEqual({ x: 100, y: 100, w: 480, h: 270 })
     expect(resizeTile(tile(100, 100), 0, 90, [], stage, TILE_ASPECT)).toEqual({ x: 100, y: 100, w: 480, h: 270 })

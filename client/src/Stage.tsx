@@ -175,7 +175,10 @@ export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, 
       h.kind === 'move'
         ? moveTile(h.start, e.clientX - h.x, e.clientY - h.y, h.others, stage)
         : resizeTile(h.start, e.clientX - h.x, e.clientY - h.y, h.others, stage, h.aspect)
-    setPlacements(new Map(h.base).set(h.key, placementFor(next, h.base.get(h.key)!.z)))
+    const was = h.base.get(h.key)!
+    // A move keeps the size asked for: drawn smaller to fit, it grows back.
+    const moved = h.kind === 'move' ? { ...placementFor(next, was.z), w: was.w, h: was.h } : placementFor(next, was.z)
+    setPlacements(new Map(h.base).set(h.key, moved))
   }
   const handUp = () => {
     if (!hand.current) return
