@@ -69,6 +69,15 @@ describe('iOS and iPadOS', () => {
     }
   })
 
+  test('a choice of camera switches even before that is known: Front or Back, a lens', async () => {
+    const { session, cameras } = startedSession()
+    await session.enableCamera('cam-1')
+    await session.enableCamera('cam-2', true)
+    expect(onCameras(session)).toEqual(['cam-2'])
+    expect(cameras.get('cam-1')!.stopped).toBe(true)
+    session.stop()
+  })
+
   test('CONTROL: a desktop browser runs several', async () => {
     const { session } = startedSession()
     expect(session.getSnapshot().oneCameraAtATime).toBe(false)
