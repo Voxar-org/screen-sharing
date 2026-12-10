@@ -162,15 +162,25 @@ export class VideoElements {
     // another tile, and iOS pauses them in the background: the picture froze
     // for good. A call's video is never meant to be paused, so it is resumed
     // whenever it is on a visible page — at once, and checked every second
-    // for a pause that came while it was off the page.
+    // for a pause that came while it was off the page. A browser that refuses
+    // to play without a tap (iOS in Low Power Mode) is asked again at the
+    // next tap or key, not every second.
+    let refused = false
     const resume = () => {
-      if (!video.paused || !video.isConnected || document.visibilityState !== 'visible') return
-      void video.play().catch(() => {
-        // Refused or interrupted: the next check tries again.
+      if (refused || !video.paused || !video.isConnected || document.visibilityState !== 'visible') return
+      video.play().catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === 'NotAllowedError') refused = true
+        // Otherwise interrupted (a new picture, a pause): the next check tries again.
       })
+    }
+    const tapped = () => {
+      refused = false
+      resume()
     }
     video.addEventListener('pause', resume)
     document.addEventListener('visibilitychange', resume)
+    document.addEventListener('pointerdown', tapped)
+    document.addEventListener('keydown', tapped)
     const resuming = setInterval(resume, 1000)
     let observer: ResizeObserver | null = null
     let timer: ReturnType<typeof setTimeout> | null = null
@@ -200,6 +210,8 @@ export class VideoElements {
       stop: () => {
         video.removeEventListener('pause', resume)
         document.removeEventListener('visibilitychange', resume)
+        document.removeEventListener('pointerdown', tapped)
+        document.removeEventListener('keydown', tapped)
         clearInterval(resuming)
         observer?.disconnect()
         if (timer) clearTimeout(timer)
