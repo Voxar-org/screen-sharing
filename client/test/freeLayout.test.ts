@@ -77,26 +77,32 @@ describe('moving a feed', () => {
 })
 
 describe('sizing a feed', () => {
-  test('from its corner, width and height each as dragged: any shape', () => {
-    const sized = resizeTile(tile(100, 100), -80, 120, [], stage)
-    expect([sized.x, sized.y, sized.w, sized.h]).toEqual([100, 100, 240, 300])
+  test("from its corner, keeping its picture's shape, as far as the farther edge was dragged", () => {
+    expect(resizeTile(tile(100, 100), 160, 0, [], stage, TILE_ASPECT)).toEqual({ x: 100, y: 100, w: 480, h: 270 })
+    expect(resizeTile(tile(100, 100), 0, 90, [], stage, TILE_ASPECT)).toEqual({ x: 100, y: 100, w: 480, h: 270 })
+    // A phone held upright stays upright.
+    const tall = { x: 100, y: 100, w: 180, h: 320 }
+    expect(resizeTile(tall, 90, 0, [], stage, 9 / 16)).toEqual({ x: 100, y: 100, w: 270, h: 480 })
   })
 
-  test("the right and bottom edges snap to a neighbour's edges and to the stage's", () => {
-    const neighbour = { x: 600, y: 100, w: 200, h: 200 }
+  test("snaps by whichever edge comes near a neighbour's, or the stage's", () => {
     // Right edge dragged to 592: snaps onto the neighbour's left edge at 600.
-    expect(resizeTile(tile(100, 100), 172, 0, [neighbour], stage).w).toBe(500)
+    const sized = resizeTile(tile(100, 100), 172, 0, [{ x: 600, y: 100, w: 200, h: 200 }], stage, TILE_ASPECT)
+    expect(sized.x + sized.w).toBe(600)
     // Bottom edge dragged to 292, above a feed whose top is at 300: snaps onto it.
-    expect(resizeTile(tile(100, 100), 0, 12, [{ x: 150, y: 300, w: 200, h: 100 }], stage).h).toBe(200)
-    // Right edge 8 px short of the stage's: snaps flush.
-    expect(resizeTile(tile(100, 100), 572, 0, [], stage).w).toBe(900)
+    const below = resizeTile(tile(100, 100), 0, 12, [{ x: 150, y: 300, w: 200, h: 100 }], stage, TILE_ASPECT)
+    expect(below.y + below.h).toBeCloseTo(300)
+    expect(below.w / below.h).toBeCloseTo(TILE_ASPECT)
   })
 
   test('never smaller than a readable minimum, never past the stage', () => {
-    const small = resizeTile(tile(100, 100), -1000, -1000, [], stage)
-    expect([small.w, small.h]).toEqual([MIN_TILE_W, MIN_TILE_H])
-    const big = resizeTile(tile(100, 100), 5000, 5000, [], stage)
-    expect([big.w, big.h]).toEqual([900, 500])
+    const small = resizeTile(tile(100, 100), -1000, -1000, [], stage, TILE_ASPECT)
+    expect(small.w).toBeGreaterThanOrEqual(MIN_TILE_W)
+    expect(small.h).toBeCloseTo(MIN_TILE_H)
+    // Past the bottom first, on this 1000×600 stage: as tall as it can be.
+    const big = resizeTile(tile(100, 100), 5000, 5000, [], stage, TILE_ASPECT)
+    expect(big.h).toBeCloseTo(500)
+    expect(big.w / big.h).toBeCloseTo(TILE_ASPECT)
   })
 })
 

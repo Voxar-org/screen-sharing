@@ -2,8 +2,8 @@ import type { KeyValueStorage } from '@screen-sharing/lib'
 
 /**
  * Feeds placed freely on the stage: moved by their name bar, sized from their
- * corner to any shape, every edge snapping to a neighbour's or to the
- * stage's. Rects are in
+ * corner at their picture's shape, every edge snapping to a neighbour's or to
+ * the stage's. Rects are in
  * stage pixels while a hand moves them; they are kept as fractions of the
  * stage, so a layout survives the window changing size.
  */
@@ -113,16 +113,40 @@ export function moveTile(start: Rect, dx: number, dy: number, others: Rect[], st
   }
 }
 
-/** A feed sized from its bottom-right corner by (dw, dh): any shape, each
- *  edge snapped, at least readable, and never past the stage. */
-export function resizeTile(start: Rect, dw: number, dh: number, others: Rect[], stage: Size): Rect {
-  const wanted = { ...start, w: start.w + dw, h: start.h + dh }
-  const { right, bottom } = snapCorner(wanted, [...others, ...stageEdges(stage)])
-  return {
-    ...start,
-    w: Math.min(stage.w - start.x, Math.max(MIN_TILE_W, right - start.x)),
-    h: Math.min(stage.h - start.y, Math.max(MIN_TILE_H, bottom - start.y)),
-  }
+/** The smallest a feed of this shape is drawn: a face and a name still read. */
+function minWidth(aspect: number): number {
+  return Math.max(MIN_TILE_W, MIN_TILE_H * aspect)
+}
+
+/** The widest a feed at (x, y) of this shape can be and stay on the stage. */
+function maxWidth(x: number, y: number, aspect: number, stage: Size): number {
+  return Math.min(stage.w - x, (stage.h - y) * aspect)
+}
+
+/**
+ * A feed sized from its bottom-right corner by (dw, dh), keeping its
+ * picture's shape (`aspect`, width over height): as large as the farther of
+ * the two edges was dragged, snapped by whichever edge is nearer a neighbour's,
+ * at least readable, and never past the stage.
+ */
+export function resizeTile(start: Rect, dw: number, dh: number, others: Rect[], stage: Size, aspect: number): Rect {
+  const wanted = Math.max(start.w + dw, (start.h + dh) * aspect)
+  const drawn = { ...start, w: wanted, h: wanted / aspect }
+  const { right, bottom } = snapCorner(drawn, [...others, ...stageEdges(stage)])
+  const snaps = [
+    ...(right !== drawn.x + drawn.w ? [right - start.x] : []),
+    ...(bottom !== drawn.y + drawn.h ? [(bottom - start.y) * aspect] : []),
+  ].sort((a, b) => Math.abs(a - wanted) - Math.abs(b - wanted))
+  const w = snaps[0] ?? wanted
+  const clamped = Math.min(maxWidth(start.x, start.y, aspect, stage), Math.max(minWidth(aspect), w))
+  return { ...start, w: clamped, h: clamped / aspect }
+}
+
+/** A placed feed drawn at its picture's shape: its width kept, its height
+ *  following, both shrunk where that would leave the stage. */
+export function shapeTo(r: Rect, aspect: number, stage: Size): Rect {
+  const w = Math.max(0, Math.min(r.w, maxWidth(r.x, r.y, aspect, stage)))
+  return { ...r, w, h: w / aspect }
 }
 
 function overlaps(a: Rect, b: Rect): boolean {

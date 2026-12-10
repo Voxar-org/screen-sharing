@@ -312,14 +312,13 @@ describe('placing feeds freely', () => {
     expect(rectOf(tile('Ana')).w).toBe(before.ana.w)
   })
 
-  test('a feed is sized from its corner to any shape', async () => {
+  test("a feed is sized from its corner, keeping its picture's shape", async () => {
     const { tile } = await laidOut()
     const before = rectOf(tile('Tester'))
-    // Narrower and taller: a phone held upright, say.
-    await mouseDrag(tile('Tester').querySelector('.tile-resize')!, -150, 120)
+    await mouseDrag(tile('Tester').querySelector('.tile-resize')!, -150, -100)
     await expect.poll(() => rectOf(tile('Tester')).w).toBeLessThan(before.w - 80)
     const after = rectOf(tile('Tester'))
-    expect(after.h).toBeGreaterThan(before.h + 60)
+    expect(after.w / after.h).toBeCloseTo(16 / 9, 1)
     expect([after.x, after.y]).toEqual([before.x, before.y])
   })
 
@@ -433,33 +432,19 @@ describe('how a picture sits in its tile', () => {
     media.remoteFeeds = [{ peerId: 'ana', mid: '0', feedId: 'ana-cam', label: 'Camera', stream: remoteStream() }]
     const screen = await mount(media, [], { width: 340, height: 680 }, 0, key)
     const tile = (name: string) => tiles(screen).find((t) => t.textContent?.includes(name))!
-    await expect.poll(() => Math.round(rect(tile('Ana')).height)).toBe(340)
     await expect.poll(() => tile('Ana').querySelector('video')!.videoWidth).toBeGreaterThan(0)
     await expect.poll(() => tile('Tester').querySelector('video')!.videoWidth).toBeGreaterThan(0)
     return { tile }
   }
 
-  test("your own picture is all there: fitted inside a tile of another shape, never cut off", async () => {
+  test("every feed takes its picture's shape, even one placed square: nothing cut off, no bars", async () => {
     const { tile } = await squares()
-    const t = rect(tile('Tester'))
-    await expect.poll(() => Math.round(rect(tile('Tester').querySelector('video')!).height)).toBe(Math.round((t.width * 9) / 16))
-    const v = rect(tile('Tester').querySelector('video')!)
-    expect(v.left).toBeGreaterThanOrEqual(t.left - 0.5)
-    expect(v.right).toBeLessThanOrEqual(t.right + 0.5)
-    expect(v.top).toBeGreaterThan(t.top)
-  })
-
-  test("someone else's picture fills its tile, and one finger slides to the part it cuts off — at 1× too", async () => {
-    const { tile } = await squares()
-    const video = () => rect(tile('Ana').querySelector('video')!)
-    await expect.poll(() => Math.round(video().height)).toBe(340)
-    const before = video().left
-    expect(before).toBeLessThan(rect(tile('Ana')).left - 50)
-    const { x, y } = await centreOf(tile('Ana'))
-    await swipe({ x, y }, { x: x + 120, y })
-    await expect.poll(() => video().left).toBeGreaterThan(before + 40)
-    // Never past the picture's own edge.
-    expect(video().left).toBeLessThanOrEqual(rect(tile('Ana')).left + 0.5)
+    for (const name of ['Ana', 'Tester']) {
+      await expect.poll(() => Math.round(rect(tile(name)).height)).toBe(Math.round((340 * 9) / 16))
+      const t = rect(tile(name))
+      const v = rect(tile(name).querySelector('video')!)
+      expect([v.left, v.top, v.width, v.height].map(Math.round)).toEqual([t.left, t.top, t.width, t.height].map(Math.round))
+    }
   })
 
   test('no video is ever transformed: iOS Safari draws that wrongly', async () => {

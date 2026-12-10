@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { FULL_FRAME, POOR_SUSTAIN_MS, classifyVideo, isPoorVideo, sustainedPoor, type CallVideo, type Framing, type LocalFeed, type MediaSnapshot } from '@screen-sharing/lib'
 import type { Peer, RemoteDevice } from '@screen-sharing/protocol'
 import { lensButtons, type LensButton } from './cameraChoices.js'
 import { feedOwner } from './feedViews.js'
 import { distance, midpoint, panFraming, zoomFramingAt } from './pinch.js'
 import { coverLayout, fitLayout, panView, zoomViewAt, type Box } from './videoLayout.js'
-import { FreeLayout, moveTile, placeNew, raise, resizeTile, TILE_ASPECT, type Placement, type Rect } from './freeLayout.js'
+import { FreeLayout, moveTile, placeNew, raise, resizeTile, shapeTo, TILE_ASPECT, type Placement, type Rect } from './freeLayout.js'
 import { gridRects, spotRects, stageTiles, type StageTile } from './stageTiles.js'
 
 const GAP = 8
@@ -60,6 +60,40 @@ function useSize(ref: React.RefObject<HTMLElement | null>): { width: number; hei
   return size
 }
 
+/** Each picture's shape, width over height, once its element knows it, and
+ *  kept while a new picture loads. Read on the element's events and twice a
+ *  second: an event can be missed, and a stale shape crops or bars the
+ *  picture for as long as it lasts. */
+function useAspects(videos: readonly CallVideo[]): ReadonlyMap<HTMLVideoElement, number> {
+  const [aspects, setAspects] = useState<ReadonlyMap<HTMLVideoElement, number>>(() => new Map())
+  useEffect(() => {
+    const read = () =>
+      setAspects((was) => {
+        const next = new Map<HTMLVideoElement, number>()
+        for (const { video } of videos) {
+          const aspect = video.videoWidth > 0 && video.videoHeight > 0 ? video.videoWidth / video.videoHeight : was.get(video)
+          if (aspect !== undefined) next.set(video, aspect)
+        }
+        const same = next.size === was.size && [...next].every(([video, aspect]) => was.get(video) === aspect)
+        return same ? was : next
+      })
+    read()
+    for (const { video } of videos) {
+      video.addEventListener('loadedmetadata', read)
+      video.addEventListener('resize', read)
+    }
+    const timer = setInterval(read, 500)
+    return () => {
+      clearInterval(timer)
+      for (const { video } of videos) {
+        video.removeEventListener('loadedmetadata', read)
+        video.removeEventListener('resize', read)
+      }
+    }
+  }, [videos])
+  return aspects
+}
+
 /**
  * Everyone in the call, as big as the screen allows. Each person is a tile —
  * their camera, or their initial when it is off — in the grid that makes the
@@ -70,6 +104,9 @@ export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, 
   const tiles = stageTiles(selfId, peers, devices, videos)
   const stageRef = useRef<HTMLDivElement>(null)
   const { width, height } = useSize(stageRef)
+  // Every tile takes its picture's shape: nothing cropped, no bars.
+  const aspects = useAspects(videos)
+  const aspectOf = (tile: StageTile) => (tile.video && aspects.get(tile.video)) || TILE_ASPECT
 
   // Free layout: the grid until a feed is moved or sized, then where each was
   // put, kept for the room on this device. Arrange returns to the grid.
@@ -77,6 +114,11 @@ export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, 
   const [placements, setPlacements] = useState<Map<string, Placement> | null>(() => layout.placements())
   useEffect(() => setPlacements(layout.placements()), [layout])
   const rectFor = (p: Placement): Rect => ({ x: p.x * width, y: p.y * height, w: p.w * width, h: p.h * height })
+  /** Where a placed feed is drawn: at its picture's shape when it is on stage. */
+  const drawnAt = (key: string, p: Placement): Rect => {
+    const tile = tiles.find((t) => t.key === key)
+    return tile ? shapeTo(rectFor(p), aspectOf(tile), { w: width, h: height }) : rectFor(p)
+  }
   const placementFor = (r: Rect, z: number): Placement => ({ x: r.x / width, y: r.y / height, w: r.w / width, h: r.h / height, z })
   // Newcomers to a free layout go into the first place nobody on stage is
   // in. Someone who left keeps their place for when they are back.
@@ -85,8 +127,8 @@ export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, 
     const present = new Set(tiles.map((tile) => tile.key))
     for (const tile of tiles) {
       if (placed.has(tile.key)) continue
-      const size = { w: Math.min(320, width), h: Math.min(320, width) / TILE_ASPECT }
-      const occupied = [...placed].filter(([key]) => present.has(key)).map(([, p]) => rectFor(p))
+      const size = { w: Math.min(320, width), h: Math.min(320, width) / aspectOf(tile) }
+      const occupied = [...placed].filter(([key]) => present.has(key)).map(([key, p]) => drawnAt(key, p))
       const spot = placeNew(size, occupied, { w: width, h: height })
       placed.set(tile.key, placementFor(spot, Math.max(0, ...[...placed.values()].map((p) => p.z)) + 1))
     }
@@ -99,7 +141,7 @@ export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, 
   })
 
   /** A hand on a feed's name bar or corner. */
-  const hand = useRef<{ key: string; kind: 'move' | 'size'; x: number; y: number; start: Rect; others: Rect[]; base: Map<string, Placement> } | null>(null)
+  const hand = useRef<{ key: string; kind: 'move' | 'size'; x: number; y: number; start: Rect; aspect: number; others: Rect[]; base: Map<string, Placement> } | null>(null)
   const grab = (key: string, kind: 'move' | 'size', e: React.PointerEvent) => {
     e.stopPropagation()
     capture(e)
@@ -112,13 +154,15 @@ export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, 
     if (!base.has(key)) return
     base = raise(base, key)
     const mine = base.get(key)!
+    const tile = tiles.find((t) => t.key === key)
     hand.current = {
       key,
       kind,
       x: e.clientX,
       y: e.clientY,
-      start: rectFor(mine),
-      others: [...base].filter(([k]) => k !== key).map(([, p]) => rectFor(p)),
+      start: drawnAt(key, mine),
+      aspect: tile ? aspectOf(tile) : TILE_ASPECT,
+      others: [...base].filter(([k]) => k !== key && tiles.some((t) => t.key === k)).map(([k, p]) => drawnAt(k, p)),
       base,
     }
     setPlacements(base)
@@ -130,7 +174,7 @@ export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, 
     const next =
       h.kind === 'move'
         ? moveTile(h.start, e.clientX - h.x, e.clientY - h.y, h.others, stage)
-        : resizeTile(h.start, e.clientX - h.x, e.clientY - h.y, h.others, stage)
+        : resizeTile(h.start, e.clientX - h.x, e.clientY - h.y, h.others, stage, h.aspect)
     setPlacements(new Map(h.base).set(h.key, placementFor(next, h.base.get(h.key)!.z)))
   }
   const handUp = () => {
@@ -160,14 +204,14 @@ export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, 
   if (placements) {
     for (const tile of tiles) {
       const p = placed.get(tile.key)
-      if (p) rects.set(tile.key, { ...rectFor(p), z: p.z })
+      if (p) rects.set(tile.key, { ...drawnAt(tile.key, p), z: p.z })
     }
   } else if (spot) {
-    const { main, strip } = spotRects(rest.length, width, height, GAP)
+    const { main, strip } = spotRects(aspectOf(spot), rest.map(aspectOf), width, height, GAP)
     rects.set(spot.key, { ...main, z: 0 })
     rest.forEach((tile, i) => rects.set(tile.key, { ...strip[i], z: 0 }))
   } else {
-    gridRects(tiles.length, width, height, GAP).forEach((r, i) => rects.set(tiles[i].key, { ...r, z: 0 }))
+    gridRects(tiles.map(aspectOf), width, height, GAP).forEach((r, i) => rects.set(tiles[i].key, { ...r, z: 0 }))
   }
 
   // One line for the whole room, and a flag per tile. Recomputed only when the
@@ -215,6 +259,7 @@ export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, 
       key={tile.key}
       tile={tile}
       at={at}
+      aspect={aspectOf(tile)}
       handles={{
         down: (kind, e) => grab(tile.key, kind, e),
         move: handMove,
@@ -272,6 +317,7 @@ export function Stage({ selfId, peers, devices, media, videos, onCameraFraming, 
 function TileView({
   tile,
   at,
+  aspect,
   handles,
   speaking,
   spotlit,
@@ -285,6 +331,8 @@ function TileView({
   tile: StageTile
   /** Where on the stage, its size, and its order among overlapping feeds. */
   at: Rect & { z: number }
+  /** The picture's shape, width over height. */
+  aspect: number
   /** The name bar moves the feed and the corner sizes it, in any layout. */
   handles: {
     down: (kind: 'move' | 'size', e: React.PointerEvent) => void
@@ -302,31 +350,23 @@ function TileView({
   onClick: () => void
 }) {
   // The call's own element, moved in rather than copied: it keeps playing, and
-  // it reports how large it is drawn to the person sending it.
+  // it reports how large it is drawn to the person sending it. Moved in the
+  // same commit that took it from another tile: off the page any longer, the
+  // browser pauses it.
   const holder = useRef<HTMLSpanElement>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = holder.current
-    if (el && tile.video && tile.video.parentElement !== el) el.append(tile.video)
+    if (!el || !tile.video) return
+    if (tile.video.parentElement !== el) el.replaceChildren(tile.video)
+    if (tile.video.paused) {
+      void tile.video.play().catch(() => {
+        // Refused or interrupted: the call's own check resumes it.
+      })
+    }
   }, [tile.video])
 
   const { w: width, h: height } = at
   const root = useRef<HTMLDivElement>(null)
-  // The picture's own shape, from the element once it knows it.
-  const [aspect, setAspect] = useState(16 / 9)
-  useEffect(() => {
-    const video = tile.video
-    if (!video) return
-    const read = () => {
-      if (video.videoWidth > 0 && video.videoHeight > 0) setAspect(video.videoWidth / video.videoHeight)
-    }
-    read()
-    video.addEventListener('loadedmetadata', read)
-    video.addEventListener('resize', read)
-    return () => {
-      video.removeEventListener('loadedmetadata', read)
-      video.removeEventListener('resize', read)
-    }
-  }, [tile.video])
 
   // Our own tile shows what is sent, all of it: fitted inside the tile at the
   // picture's own shape. So does a spotlit one. Everyone else's fills its tile,

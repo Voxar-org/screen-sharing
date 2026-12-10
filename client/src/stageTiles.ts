@@ -116,8 +116,8 @@ export function stageTiles(
 export const TILE_ASPECT = 16 / 9
 
 /**
- * The column count that makes `count` equal 16:9 tiles biggest inside
- * `width` × `height`, with `gap` between them, and the tile size it gives.
+ * The column count that makes `count` equal tiles of shape `aspect` biggest
+ * inside `width` × `height`, with `gap` between them, and the tile size it gives.
  */
 export function fitGrid(
   count: number,
@@ -145,31 +145,49 @@ export interface TileRect {
   h: number
 }
 
-/** The grid's tiles: rows of the fitted size, each row centred (the last may
- *  be short), the whole block centred on the stage. */
-export function gridRects(count: number, width: number, height: number, gap: number): TileRect[] {
-  const fit = fitGrid(count, width, height, gap)
+/** The shape most of these pictures have, for the grid's rows. */
+function typical(aspects: readonly number[]): number {
+  if (aspects.length === 0) return TILE_ASPECT
+  const sorted = [...aspects].sort((a, b) => a - b)
+  return sorted[Math.floor(sorted.length / 2)]
+}
+
+/** The grid's tiles, each at its own picture's shape (`aspects`, width over
+ *  height): as many rows as tiles of the most common shape would fill best,
+ *  each row as tall as that allows, or less where its pictures are wider
+ *  than it; each row centred, the block centred on the stage. */
+export function gridRects(aspects: readonly number[], width: number, height: number, gap: number): TileRect[] {
+  const fit = fitGrid(aspects.length, width, height, gap, typical(aspects))
   if (fit.cols === 0) return []
-  const rows = Math.ceil(count / fit.cols)
-  const blockH = rows * fit.height + (rows - 1) * gap
-  const top = (height - blockH) / 2
+  const rows: (readonly number[])[] = []
+  for (let i = 0; i < aspects.length; i += fit.cols) rows.push(aspects.slice(i, i + fit.cols))
+  const sized = rows.map((row) => {
+    const natural = row.reduce((sum, aspect) => sum + fit.height * aspect, 0)
+    const room = width - gap * (row.length - 1)
+    return { row, h: natural > room ? (fit.height * room) / natural : fit.height }
+  })
+  const blockH = sized.reduce((sum, r) => sum + r.h, 0) + gap * (rows.length - 1)
+  let y = (height - blockH) / 2
   const rects: TileRect[] = []
-  for (let i = 0; i < count; i++) {
-    const row = Math.floor(i / fit.cols)
-    const inRow = row === rows - 1 ? count - row * fit.cols : fit.cols
-    const rowW = inRow * fit.width + (inRow - 1) * gap
-    const col = i - row * fit.cols
-    rects.push({ x: (width - rowW) / 2 + col * (fit.width + gap), y: top + row * (fit.height + gap), w: fit.width, h: fit.height })
+  for (const { row, h } of sized) {
+    const rowW = row.reduce((sum, aspect) => sum + h * aspect, 0) + gap * (row.length - 1)
+    let x = (width - rowW) / 2
+    for (const aspect of row) {
+      rects.push({ x, y, w: h * aspect, h })
+      x += h * aspect + gap
+    }
+    y += h + gap
   }
   return rects
 }
 
 /** Spotlit: one tile as large as fits above a strip, the rest in the strip
- *  (a fifth of the height, within reason), the two centred together. */
-export function spotRects(rest: number, width: number, height: number, gap: number): { main: TileRect; strip: TileRect[] } {
-  const stripH = rest > 0 ? Math.min(140, Math.max(72, height * 0.2)) : 0
+ *  (a fifth of the height, within reason), the two centred together; each at
+ *  its own picture's shape. */
+export function spotRects(mainAspect: number, rest: readonly number[], width: number, height: number, gap: number): { main: TileRect; strip: TileRect[] } {
+  const stripH = rest.length > 0 ? Math.min(140, Math.max(72, height * 0.2)) : 0
   const below = stripH > 0 ? gap + stripH : 0
-  const fit = fitGrid(1, width, height - below, gap)
+  const fit = fitGrid(1, width, height - below, gap, mainAspect)
   const top = (height - (fit.height + below)) / 2
   const main = { x: (width - fit.width) / 2, y: top, w: fit.width, h: fit.height }
   const strip = gridRects(rest, width, stripH, gap).map((r) => ({ ...r, y: r.y + top + fit.height + gap }))

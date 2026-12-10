@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import type { CallVideo } from '@screen-sharing/lib'
 import type { Peer, RemoteDevice } from '@screen-sharing/protocol'
-import { fitGrid, gridRects, spotRects, stageTiles } from '../src/stageTiles.js'
+import { fitGrid, gridRects, spotRects, stageTiles, TILE_ASPECT } from '../src/stageTiles.js'
 
 // What the call screen shows, before any DOM: one tile per person — their
 // cameras, or themselves when they have none — and a grid that gives those
@@ -107,7 +107,7 @@ describe("a person's tile", () => {
 describe('where tiles sit', () => {
   test('in the grid: rows of the fitted size, each row centred, the block centred', () => {
     // Three 16:9 tiles in 800×600: two columns of 396, a second row of one.
-    const r = gridRects(3, 800, 600, 8)
+    const r = gridRects([TILE_ASPECT, TILE_ASPECT, TILE_ASPECT], 800, 600, 8)
     expect(r.map((x) => Math.round(x.w))).toEqual([396, 396, 396])
     expect(Math.round(r[0].x)).toBe(0)
     expect(Math.round(r[1].x)).toBe(404)
@@ -116,8 +116,18 @@ describe('where tiles sit', () => {
     expect(r[2].y).toBeGreaterThan(r[0].y)
   })
 
+  test("each tile at its own picture's shape, side by side in its row", () => {
+    // A phone held upright and a laptop: one row, each picture whole, no gap
+    // but the grid's own.
+    const [phone, laptop] = gridRects([9 / 16, TILE_ASPECT], 1600, 600, 8)
+    expect(phone.w / phone.h).toBeCloseTo(9 / 16)
+    expect(laptop.w / laptop.h).toBeCloseTo(TILE_ASPECT)
+    expect(laptop.x - (phone.x + phone.w)).toBeCloseTo(8)
+    expect(phone.x + laptop.x + laptop.w).toBeCloseTo(1600)
+  })
+
   test('spotlit: one large tile, the rest in a strip beneath it', () => {
-    const { main, strip } = spotRects(2, 800, 600, 8)
+    const { main, strip } = spotRects(TILE_ASPECT, [TILE_ASPECT, TILE_ASPECT], 800, 600, 8)
     expect(main.w).toBeGreaterThan(600)
     expect(strip).toHaveLength(2)
     for (const s of strip) {
